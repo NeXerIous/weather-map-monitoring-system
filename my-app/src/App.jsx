@@ -7,7 +7,7 @@ import './App.css'
 setWorkerUrl(workerUrl)
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
-const INITIAL_CENTER = [37.6173, 55.7558]
+const INITIAL_CENTER = [25.817, 53.591]
 
 function App() {
   const mapContainer = useRef(null)
