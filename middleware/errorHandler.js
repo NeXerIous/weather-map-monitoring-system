@@ -23,6 +23,14 @@ function errorHandler(error, req, res, next) {
         });
     }
 
+    if (error.name === 'UpstreamError') {
+        return res.status(error.status || 502).json({
+            error: {
+                message: error.message
+            }
+        });
+    }
+
     if (error.name === 'SequelizeUniqueConstraintError') {
         return res.status(409).json({
             error: {

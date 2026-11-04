@@ -4,6 +4,8 @@ require('dotenv').config();
 const authRoutes = require('./routes/authRoutes');
 const profileRoutes = require('./routes/profileRoutes');
 const cityRoutes = require('./routes/cityRoutes');
+const forecastRoutes = require('./routes/forecastRoutes');
+const geocodingRoutes = require('./routes/geocodingRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
@@ -17,6 +19,8 @@ if (!process.env.JWT_SECRET) {
 app.use('/auth', authRoutes);
 app.use('/profile', profileRoutes);
 app.use('/cities', cityRoutes);
+app.use('/forecast', forecastRoutes);
+app.use('/geocoding', geocodingRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
