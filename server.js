@@ -1,7 +1,6 @@
 const express = require('express');
 require('dotenv').config();
 
-const weatherRoutes = require('./routes/weatherRoutes');
 const authRoutes = require('./routes/authRoutes');
 const profileRoutes = require('./routes/profileRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
@@ -17,7 +16,6 @@ if (!process.env.JWT_SECRET) {
 
 app.use('/auth', authRoutes);
 app.use('/profile', profileRoutes);
-app.use('/weather', weatherRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
