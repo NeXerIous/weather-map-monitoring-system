@@ -8,6 +8,7 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "db:migrate": "npx sequelize-cli db:migrate",
+    "db:create": "npx sequelize-cli db:create",
     "db:seed": "npx sequelize-cli db:seed:all",
     "db:undo": "npx sequelize-cli db:migrate:undo"
   },
