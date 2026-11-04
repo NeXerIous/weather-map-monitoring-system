@@ -352,3 +352,268 @@
     bottom: 60px;
   }
 }
+
+/* ==== Сохранённые города ==== */
+
+.city-panel {
+  position: absolute;
+  z-index: 2;
+  top: 84px;
+  right: 24px;
+  display: flex;
+  width: 264px;
+  max-height: 46vh;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 8px 28px rgba(26, 51, 51, 0.12);
+  backdrop-filter: blur(16px);
+}
+
+.city-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.city-panel-head h2 {
+  margin: 0;
+  color: #6e8081;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.city-panel-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #fff;
+  background: #284b49;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.city-panel-note {
+  margin: 0;
+  color: #6e8081;
+  font-size: 12px;
+}
+
+.city-panel-note.is-error {
+  color: #c0392b;
+}
+
+.city-panel-note button {
+  margin-top: 6px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: #284b49;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+
+.city-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.city-list li {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.city-item {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.city-item:hover {
+  background: rgba(223, 135, 84, 0.13);
+}
+
+.city-item-mark {
+  font-size: 14px;
+}
+
+.city-item-copy {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.city-item-copy strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.city-item-copy small {
+  overflow: hidden;
+  color: #6e8081;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.city-item-remove {
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #8aa0a0;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.city-item-remove:hover {
+  color: #c0392b;
+  background: rgba(192, 57, 43, 0.1);
+}
+
+/* ==== Попап погоды ==== */
+
+.maplibregl-popup-content {
+  padding: 0;
+  border-radius: 14px;
+  box-shadow: 0 14px 44px rgba(26, 51, 51, 0.2);
+}
+
+.maplibregl-popup-close-button {
+  width: 26px;
+  height: 26px;
+  border-radius: 0 14px 0 8px;
+  color: #6e8081;
+  font-size: 17px;
+}
+
+.maplibregl-popup-close-button:hover {
+  border-radius: 0 14px 0 8px;
+  background: rgba(219, 233, 231, 0.7);
+}
+
+.weather-popup {
+  display: grid;
+  gap: 10px;
+  min-width: 230px;
+  padding: 13px 14px;
+}
+
+.weather-popup-head {
+  display: grid;
+  gap: 2px;
+  padding-right: 18px;
+}
+
+.weather-popup-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.weather-popup-coords {
+  color: #6e8081;
+  font-size: 11px;
+}
+
+.weather-popup-note {
+  margin: 0;
+  color: #6e8081;
+  font-size: 12px;
+}
+
+.weather-popup-note.is-error {
+  color: #c0392b;
+}
+
+.weather-popup-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.weather-popup-icon {
+  font-size: 30px;
+}
+
+.weather-popup-temp {
+  font-size: 27px;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+}
+
+.weather-popup-desc {
+  display: grid;
+  font-size: 12px;
+}
+
+.weather-popup-desc small {
+  color: #6e8081;
+  font-size: 10px;
+}
+
+.weather-popup-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 0;
+}
+
+.weather-popup-stats div {
+  padding: 6px 4px;
+  border-radius: 9px;
+  background: rgba(219, 233, 231, 0.65);
+  text-align: center;
+}
+
+.weather-popup-stats dt {
+  color: #6e8081;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.weather-popup-stats dd {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.weather-popup-remove {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #c0392b;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+
+.weather-popup-remove:hover {
+  text-decoration: underline;
+}

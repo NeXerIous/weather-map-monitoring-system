@@ -1,4 +1,5 @@
 const express = require('express');
+const cors = require('cors');
 require('dotenv').config();
 
 const authRoutes = require('./routes/authRoutes');
@@ -11,6 +12,7 @@ const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const app = express();
 
 app.use(express.json());
+app.use(cors());
 
 if (!process.env.JWT_SECRET) {
     throw new Error('Не задана переменная JWT_SECRET в файле .env');
