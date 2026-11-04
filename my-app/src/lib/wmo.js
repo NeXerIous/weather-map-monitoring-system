@@ -32,6 +32,23 @@ const WEATHER_CODES = {
 
 const UNKNOWN_WEATHER = { label: 'Нет данных', icon: '❓' }
 
-export function describeWeatherCode(code) {
+const NIGHT_OVERRIDES = {
+  0: { label: 'Ясно', icon: '🌙' },
+  1: { label: 'Преимущественно ясно', icon: '🌙' },
+}
+
+const WIND_DIRECTIONS = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ']
+
+export function describeWeatherCode(code, isDay = 1) {
+  if (isDay === 0 && NIGHT_OVERRIDES[code]) {
+    return NIGHT_OVERRIDES[code]
+  }
+
   return WEATHER_CODES[code] ?? UNKNOWN_WEATHER
+}
+
+export function windDirectionLabel(degrees) {
+  if (typeof degrees !== 'number' || Number.isNaN(degrees)) return null
+
+  return WIND_DIRECTIONS[Math.round(degrees / 45) % 8]
 }

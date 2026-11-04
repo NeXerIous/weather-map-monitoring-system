@@ -3,10 +3,16 @@ const GEOCODING_BASE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 
 const CURRENT_FIELDS = [
     'temperature_2m',
+    'apparent_temperature',
     'relative_humidity_2m',
+    'is_day',
+    'precipitation',
     'weather_code',
+    'cloud_cover',
+    'pressure_msl',
     'wind_speed_10m',
-    'surface_pressure'
+    'wind_direction_10m',
+    'wind_gusts_10m'
 ].join(',');
 
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 5000;
@@ -22,14 +28,22 @@ class UpstreamError extends Error {
 // Open-Meteo при нескольких координатах возвращает массив, при одной — объект.
 // Приводим оба случая к единому виду.
 function normalizeForecastEntry(entry) {
+    const current = entry.current;
+
     return {
         latitude: entry.latitude,
         longitude: entry.longitude,
-        temperature: entry.current.temperature_2m,
-        humidity: entry.current.relative_humidity_2m,
-        pressure: Math.round(entry.current.surface_pressure),
-        windSpeed: entry.current.wind_speed_10m,
-        weatherCode: entry.current.weather_code
+        temperature: current.temperature_2m,
+        feelsLike: current.apparent_temperature,
+        humidity: current.relative_humidity_2m,
+        isDay: current.is_day,
+        precipitation: current.precipitation,
+        weatherCode: current.weather_code,
+        cloudCover: current.cloud_cover,
+        pressure: Math.round(current.pressure_msl),
+        windSpeed: current.wind_speed_10m,
+        windDirection: current.wind_direction_10m,
+        windGusts: current.wind_gusts_10m
     };
 }
 

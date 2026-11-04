@@ -16,7 +16,9 @@ export async function request(path, options = {}) {
       headers: { 'Content-Type': 'application/json' },
       ...options,
     })
-  } catch {
+  } catch (fetchError) {
+    if (fetchError.name === 'AbortError') throw fetchError
+
     throw new ApiError('Сервер недоступен', 0)
   }
 

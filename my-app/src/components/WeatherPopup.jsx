@@ -1,4 +1,4 @@
-import { describeWeatherCode } from '../lib/wmo.js'
+import { describeWeatherCode, windDirectionLabel } from '../lib/wmo.js'
 
 function formatTime(isoString) {
   return new Date(isoString).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
@@ -12,7 +12,8 @@ function formatPlace(feature) {
 }
 
 export default function WeatherPopup({ feature, weather, loading, error, onRemove }) {
-  const condition = weather ? describeWeatherCode(weather.weatherCode) : null
+  const condition = weather ? describeWeatherCode(weather.weatherCode, weather.isDay) : null
+  const windDirection = weather ? windDirectionLabel(weather.windDirection) : null
 
   return (
     <article className="weather-popup">
@@ -34,6 +35,7 @@ export default function WeatherPopup({ feature, weather, loading, error, onRemov
             <span className="weather-popup-temp">{Math.round(weather.temperature)}°</span>
             <span className="weather-popup-desc">
               {condition.label}
+              <small>Ощущается как {Math.round(weather.feelsLike)}°</small>
               <small>
                 {weather.cached ? `из кэша · ${formatTime(weather.fetchedAt)}` : `обновлено ${formatTime(weather.fetchedAt)}`}
               </small>
@@ -41,15 +43,23 @@ export default function WeatherPopup({ feature, weather, loading, error, onRemov
           </div>
           <dl className="weather-popup-stats">
             <div><dt>Влажность</dt><dd>{weather.humidity}%</dd></div>
+            <div><dt>Облачность</dt><dd>{weather.cloudCover}%</dd></div>
+            <div><dt>Осадки</dt><dd>{weather.precipitation} мм</dd></div>
             <div><dt>Давление</dt><dd>{weather.pressure} гПа</dd></div>
-            <div><dt>Ветер</dt><dd>{weather.windSpeed} км/ч</dd></div>
+            <div>
+              <dt>Ветер</dt>
+              <dd>{weather.windSpeed} {windDirection && <small>{windDirection}</small>}</dd>
+            </div>
+            <div><dt>Порывы</dt><dd>{weather.windGusts} км/ч</dd></div>
           </dl>
         </>
       )}
 
-      <button className="weather-popup-remove" type="button" onClick={onRemove}>
-        Удалить из сохранённых
-      </button>
+      {onRemove && (
+        <button className="weather-popup-remove" type="button" onClick={onRemove}>
+          Удалить из сохранённых
+        </button>
+      )}
     </article>
   )
 }

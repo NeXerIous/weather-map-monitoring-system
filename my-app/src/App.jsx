@@ -1,38 +1,58 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AttributionControl, Map, NavigationControl, Popup, setWorkerUrl } from 'maplibre-gl'
 import { createRoot } from 'react-dom/client'
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './App.css'
 import { fetchPointForecast } from './api/weather.js'
 import CityList from './components/CityList.jsx'
 import WeatherPopup from './components/WeatherPopup.jsx'
 import { useCities } from './hooks/useCities.js'
+import { useViewportWeather } from './hooks/useViewportWeather.js'
+import { temperatureColorExpression } from './lib/colorScale.js'
 
 setWorkerUrl(workerUrl)
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 const INITIAL_CENTER = [25.817, 53.591]
 const EMPTY_GEOJSON = { type: 'FeatureCollection', features: [] }
+const UNCLUSTERED_FILTER = ['!', ['has', 'point_count']]
+const STYLE_WATCHDOG_MS = 5000
 
 function App() {
   const mapContainer = useRef(null)
   const mapInstance = useRef(null)
   const citiesSourceRef = useRef(null)
-  const pendingGeojsonRef = useRef(EMPTY_GEOJSON)
+  const liveSourceRef = useRef(null)
+  const pendingCitiesRef = useRef(EMPTY_GEOJSON)
+  const pendingLiveRef = useRef(EMPTY_GEOJSON)
   const popupRef = useRef(null)
-  const openCityPopupRef = useRef(null)
+  const openWeatherPopupRef = useRef(null)
   const removeFromPopupRef = useRef(null)
   const [mapCenter, setMapCenter] = useState(INITIAL_CENTER)
   const [mapReady, setMapReady] = useState(false)
+  const [liveCount, setLiveCount] = useState(0)
+  const [liveError, setLiveError] = useState(null)
 
   // Данные городов обновляют слой карты напрямую, в обход ререндеров React
-  const applyGeojson = useCallback((geojson) => {
-    pendingGeojsonRef.current = geojson
+  const applyCitiesGeojson = useCallback((geojson) => {
+    pendingCitiesRef.current = geojson
     citiesSourceRef.current?.setData(geojson)
   }, [])
 
-  const { cities, status, error, reload, remove } = useCities(applyGeojson)
+  const { cities, status, error, reload, remove } = useCities(applyCitiesGeojson)
+
+  const applyLiveGeojson = useCallback((geojson) => {
+    pendingLiveRef.current = geojson
+    liveSourceRef.current?.setData(geojson)
+    setLiveCount(geojson.features.length)
+  }, [])
+
+  const handleLiveError = useCallback((message) => {
+    setLiveError(message)
+  }, [])
+
+  useViewportWeather(mapInstance, applyLiveGeojson, handleLiveError, mapReady)
 
   const removeFromPopup = useCallback((feature) => {
     remove(feature.properties.id)
@@ -48,7 +68,8 @@ function App() {
       })
   }, [remove])
 
-  const openCityPopup = useCallback((feature) => {
+  // Единый попап погоды: forSavedCity включает кнопку удаления
+  const openWeatherPopup = useCallback((feature, forSavedCity) => {
     if (!mapInstance.current) return
 
     popupRef.current?.popup.remove()
@@ -70,41 +91,32 @@ function App() {
       }
     })
 
-    root.render(
-      <WeatherPopup
-        feature={feature}
-        loading
-        onRemove={() => removeFromPopup(feature)}
-      />
-    )
+    const removeButton = forSavedCity
+      ? () => removeFromPopupRef.current?.(feature)
+      : undefined
+
+    root.render(<WeatherPopup feature={feature} loading onRemove={removeButton} />)
 
     const [longitude, latitude] = feature.geometry.coordinates
 
     fetchPointForecast(latitude, longitude)
       .then((weather) => root.render(
-        <WeatherPopup
-          feature={feature}
-          weather={weather}
-          onRemove={() => removeFromPopup(feature)}
-        />
+        <WeatherPopup feature={feature} weather={weather} onRemove={removeButton} />
       ))
       .catch((fetchError) => root.render(
-        <WeatherPopup
-          feature={feature}
-          error={fetchError.message}
-          onRemove={() => removeFromPopup(feature)}
-        />
+        <WeatherPopup feature={feature} error={fetchError.message} onRemove={removeButton} />
       ))
-  }, [removeFromPopup])
+  }, [])
 
   // Свежие версии колбэков для обработчиков карты (эффект карты стабилен)
   useEffect(() => {
-    openCityPopupRef.current = openCityPopup
+    openWeatherPopupRef.current = openWeatherPopup
     removeFromPopupRef.current = removeFromPopup
   })
 
   useEffect(() => {
-    if (!mapContainer.current) return
+    // StrictMode вызывает эффект дважды: карта должна создаваться ровно один раз
+    if (!mapContainer.current || mapInstance.current) return
 
     const map = new Map({
       container: mapContainer.current,
@@ -121,14 +133,40 @@ function App() {
       setMapCenter([center.lng, center.lat])
     })
 
+    // OpenFreeMap изредка не завершает первую загрузку стиля (флаки сети/воркеров):
+    // если стиль не загрузился за 5 секунд, перезапускаем его загрузку
+    const styleWatchdog = setTimeout(() => {
+      if (!map.isStyleLoaded()) {
+        map.setStyle(MAP_STYLE)
+      }
+    }, STYLE_WATCHDOG_MS)
+
     map.once('load', () => {
-      map.addSource('cities', { type: 'geojson', data: pendingGeojsonRef.current })
+      clearTimeout(styleWatchdog)
+
+      // Повторный 'load' после перезапуска стиля: не дублируем слои
+      if (map.getSource('live-grid')) {
+        setMapReady(true)
+        return
+      }
+
+      map.addSource('live-grid', { type: 'geojson', data: pendingLiveRef.current })
+      liveSourceRef.current = map.getSource('live-grid')
+      map.addSource('cities', {
+        type: 'geojson',
+        data: pendingCitiesRef.current,
+        cluster: true,
+        clusterMaxZoom: 8,
+        clusterRadius: 40,
+      })
       citiesSourceRef.current = map.getSource('cities')
 
+      // Сначала города (порядок важен: live-слои вставляются перед cities-halo)
       map.addLayer({
         id: 'cities-halo',
         type: 'circle',
         source: 'cities',
+        filter: UNCLUSTERED_FILTER,
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 10, 12, 18],
           'circle-color': '#ffffff',
@@ -139,6 +177,7 @@ function App() {
         id: 'cities-dot',
         type: 'circle',
         source: 'cities',
+        filter: UNCLUSTERED_FILTER,
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 6, 12, 12],
           'circle-color': '#df8754',
@@ -151,6 +190,7 @@ function App() {
         type: 'symbol',
         source: 'cities',
         minzoom: 5,
+        filter: UNCLUSTERED_FILTER,
         layout: {
           'text-field': ['get', 'name'],
           'text-font': ['Noto Sans Bold'],
@@ -164,27 +204,95 @@ function App() {
           'text-halo-width': 1.4,
         },
       })
+      map.addLayer({
+        id: 'clusters',
+        type: 'circle',
+        source: 'cities',
+        filter: ['has', 'point_count'],
+        paint: {
+          'circle-radius': 15,
+          'circle-color': '#284b49',
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#ffffff',
+        },
+      })
+      map.addLayer({
+        id: 'cluster-count',
+        type: 'symbol',
+        source: 'cities',
+        filter: ['has', 'point_count'],
+        layout: {
+          'text-field': ['get', 'point_count_abbreviated'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 11,
+        },
+        paint: {
+          'text-color': '#ffffff',
+        },
+      })
 
-      map.on('click', 'cities-dot', (event) => {
-        const feature = event.features?.[0]
+      // Живая температура вьюпорта: мягкие цветные пятна (GPU-интерполяция цвета)
+      map.addLayer({
+        id: 'live-dots',
+        type: 'circle',
+        source: 'live-grid',
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 18, 9, 42, 13, 70],
+          'circle-color': temperatureColorExpression(),
+          'circle-opacity': 0.6,
+          'circle-blur': 0.5,
+        },
+      }, 'cities-halo')
+      map.addLayer({
+        id: 'live-labels',
+        type: 'symbol',
+        source: 'live-grid',
+        minzoom: 9,
+        layout: {
+          'text-field': ['concat', ['to-string', ['round', ['get', 'temperature']]], '°'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 13,
+          'text-letter-spacing': 0.05,
+        },
+        paint: {
+          'text-color': '#17262a',
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 1.4,
+        },
+      }, 'cities-halo')
 
-        if (feature) openCityPopupRef.current?.(feature)
+      map.on('click', (event) => {
+        const features = map.queryRenderedFeatures(event.point, { layers: ['cities-dot', 'live-dots'] })
+
+        if (features.length === 0) return
+
+        const cityFeature = features.find((feature) => feature.layer.id === 'cities-dot')
+
+        openWeatherPopupRef.current?.(cityFeature ?? features[0], Boolean(cityFeature))
       })
-      map.on('mouseenter', 'cities-dot', () => {
-        map.getCanvas().style.cursor = 'pointer'
+      map.on('click', 'clusters', (event) => {
+        const cluster = event.features?.[0]
+
+        if (!cluster) return
+
+        map.getSource('cities')
+          .getClusterExpansionZoom(cluster.properties.cluster_id)
+          .then((zoom) => map.easeTo({ center: cluster.geometry.coordinates, zoom }))
       })
-      map.on('mouseleave', 'cities-dot', () => {
-        map.getCanvas().style.cursor = ''
-      })
+      for (const layerId of ['cities-dot', 'live-dots', 'clusters']) {
+        map.on('mouseenter', layerId, () => {
+          map.getCanvas().style.cursor = 'pointer'
+        })
+        map.on('mouseleave', layerId, () => {
+          map.getCanvas().style.cursor = ''
+        })
+      }
 
       setMapReady(true)
     })
 
     return () => {
       popupRef.current?.popup.remove()
-      map.remove()
-      mapInstance.current = null
-      citiesSourceRef.current = null
     }
   }, [])
 
@@ -198,12 +306,18 @@ function App() {
       zoom: Math.max(map.getZoom(), 9),
       essential: true,
     })
-    openCityPopup(feature)
-  }, [openCityPopup])
+    openWeatherPopupRef.current?.(feature, true)
+  }, [])
 
   function locateDefaultCity() {
     mapInstance.current?.flyTo({ center: INITIAL_CENTER, zoom: 10, essential: true })
   }
+
+  const statusText = !mapReady
+    ? 'Загрузка карты'
+    : liveError
+      ? `Ошибка погоды · городов: ${cities.length}`
+      : `Карта готова · городов: ${cities.length} · точек: ${liveCount}`
 
   return (
     <main className="map-app">
@@ -218,8 +332,8 @@ function App() {
           </span>
         </a>
         <div className="map-status" role="status">
-          <span className={`status-dot${mapReady ? ' is-ready' : ''}`} />
-          {mapReady ? `Карта готова · городов: ${cities.length}` : 'Загрузка карты'}
+          <span className={`status-dot${mapReady && !liveError ? ' is-ready' : ''}`} />
+          {statusText}
         </div>
       </header>
 
@@ -235,7 +349,7 @@ function App() {
       <section className="map-card" aria-label="Информация о карте">
         <div className="card-eyebrow"><span className="eyebrow-line" /> ПОГОДНАЯ СТАНЦИЯ</div>
         <h1>Погода на карте</h1>
-        <p>Сохраняйте города и смотрите в них живую погоду.</p>
+        <p>Цветные пятна — живая температура. Сохраняйте города и следите за погодой.</p>
         <div className="card-divider" />
         <div className="location-row">
           <span className="location-icon" aria-hidden="true">⌖</span>
@@ -250,7 +364,7 @@ function App() {
         </button>
       </section>
 
-      <div className="map-hint"><span aria-hidden="true">✥</span> Нажмите на город, чтобы увидеть погоду</div>
+      <div className="map-hint"><span aria-hidden="true">✥</span> Цветные пятна — температура · клик по точке — детали</div>
       <div className="map-attribution">Карта © OpenStreetMap · OpenFreeMap · Погода © Open-Meteo</div>
     </main>
   )
