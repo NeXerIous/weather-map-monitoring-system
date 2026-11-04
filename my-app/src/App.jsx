@@ -6,6 +6,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './App.css'
 import { fetchPointForecast } from './api/weather.js'
 import CityList from './components/CityList.jsx'
+import SearchBox from './components/SearchBox.jsx'
 import WeatherPopup from './components/WeatherPopup.jsx'
 import { useCities } from './hooks/useCities.js'
 import { useViewportWeather } from './hooks/useViewportWeather.js'
@@ -33,6 +34,7 @@ function App() {
   const [mapReady, setMapReady] = useState(false)
   const [liveCount, setLiveCount] = useState(0)
   const [liveError, setLiveError] = useState(null)
+  const [homeTarget, setHomeTarget] = useState(null)
 
   // Данные городов обновляют слой карты напрямую, в обход ререндеров React
   const applyCitiesGeojson = useCallback((geojson) => {
@@ -40,7 +42,7 @@ function App() {
     citiesSourceRef.current?.setData(geojson)
   }, [])
 
-  const { cities, status, error, reload, remove } = useCities(applyCitiesGeojson)
+  const { cities, status, error, reload, save, remove } = useCities(applyCitiesGeojson)
 
   const applyLiveGeojson = useCallback((geojson) => {
     pendingLiveRef.current = geojson
@@ -68,22 +70,34 @@ function App() {
       })
   }, [remove])
 
-  // Единый попап погоды: forSavedCity включает кнопку удаления
-  const openWeatherPopup = useCallback((feature, forSavedCity) => {
+  // Единый попап погоды. mode: 'saved' — кнопка удаления, 'preview' — кнопка
+  // сохранения (place — данные геокодинга), 'live' — только просмотр.
+  const openWeatherPopup = useCallback((feature, mode, place = null) => {
     if (!mapInstance.current) return
 
     popupRef.current?.popup.remove()
 
+    if (mode === 'saved') {
+      setHomeTarget({
+        name: feature.properties.name,
+        center: feature.geometry.coordinates,
+      })
+    }
+
     const container = document.createElement('div')
     const root = createRoot(container)
-    const popup = new Popup({ closeButton: true, maxWidth: '300px' })
+    const popup = new Popup({ closeButton: true, maxWidth: '320px' })
       .setLngLat(feature.geometry.coordinates)
       .setDOMContent(container)
       .addTo(mapInstance.current)
 
     popupRef.current = { popup, root }
 
+    let closed = false
+    let currentWeather = null
+
     popup.on('close', () => {
+      closed = true
       root.unmount()
 
       if (popupRef.current?.popup === popup) {
@@ -91,22 +105,61 @@ function App() {
       }
     })
 
-    const removeButton = forSavedCity
-      ? () => removeFromPopupRef.current?.(feature)
-      : undefined
+    const renderPopup = (overrides = {}) => {
+      if (closed) return
 
-    root.render(<WeatherPopup feature={feature} loading onRemove={removeButton} />)
+      root.render(
+        <WeatherPopup
+          feature={feature}
+          weather={currentWeather}
+          onRemove={mode === 'saved' ? () => removeFromPopupRef.current?.(feature) : undefined}
+          {...overrides}
+        />
+      )
+    }
+
+    const startSave = () => {
+      renderPopup({ saving: true, onSave: startSave })
+
+      save(place)
+        .then((createdCity) => {
+          const savedFeature = {
+            ...feature,
+            properties: { ...feature.properties, id: createdCity.id },
+          }
+
+          if (!closed) {
+            root.render(
+              <WeatherPopup
+                feature={savedFeature}
+                weather={currentWeather}
+                onRemove={() => removeFromPopupRef.current?.(savedFeature)}
+              />
+            )
+          }
+
+          setHomeTarget({ name: place.name, center: feature.geometry.coordinates })
+        })
+        .catch((saveError) => {
+          renderPopup({ saveError: saveError.message, onSave: startSave })
+        })
+    }
+
+    const actionProps = mode === 'preview' ? { onSave: startSave } : {}
+
+    renderPopup({ loading: true, ...actionProps })
 
     const [longitude, latitude] = feature.geometry.coordinates
 
     fetchPointForecast(latitude, longitude)
-      .then((weather) => root.render(
-        <WeatherPopup feature={feature} weather={weather} onRemove={removeButton} />
-      ))
-      .catch((fetchError) => root.render(
-        <WeatherPopup feature={feature} error={fetchError.message} onRemove={removeButton} />
-      ))
-  }, [])
+      .then((weather) => {
+        currentWeather = weather
+        renderPopup(actionProps)
+      })
+      .catch((fetchError) => {
+        renderPopup({ error: fetchError.message, ...actionProps })
+      })
+  }, [save])
 
   // Свежие версии колбэков для обработчиков карты (эффект карты стабилен)
   useEffect(() => {
@@ -268,7 +321,10 @@ function App() {
 
         const cityFeature = features.find((feature) => feature.layer.id === 'cities-dot')
 
-        openWeatherPopupRef.current?.(cityFeature ?? features[0], Boolean(cityFeature))
+        const target = cityFeature ?? features[0]
+        const mode = cityFeature ? 'saved' : 'live'
+
+        openWeatherPopupRef.current?.(target, mode)
       })
       map.on('click', 'clusters', (event) => {
         const cluster = event.features?.[0]
@@ -306,11 +362,39 @@ function App() {
       zoom: Math.max(map.getZoom(), 9),
       essential: true,
     })
-    openWeatherPopupRef.current?.(feature, true)
+    openWeatherPopupRef.current?.(feature, 'saved')
   }, [])
 
-  function locateDefaultCity() {
-    mapInstance.current?.flyTo({ center: INITIAL_CENTER, zoom: 10, essential: true })
+  // Выбор города из поиска: перелёт + превью-попап с кнопкой сохранения
+  const handlePlaceSelect = useCallback((place) => {
+    const map = mapInstance.current
+
+    if (!map) return
+
+    const center = [place.longitude, place.latitude]
+
+    map.flyTo({ center, zoom: Math.max(map.getZoom(), 10), essential: true })
+    openWeatherPopupRef.current?.({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: center },
+      properties: {
+        name: place.name,
+        admin1: place.admin1,
+        country: place.country,
+      },
+    }, 'preview', place)
+  }, [])
+
+  function returnHome() {
+    const map = mapInstance.current
+
+    if (!map) return
+
+    map.flyTo({
+      center: homeTarget?.center ?? INITIAL_CENTER,
+      zoom: 10,
+      essential: true,
+    })
   }
 
   const statusText = !mapReady
@@ -337,14 +421,17 @@ function App() {
         </div>
       </header>
 
-      <CityList
-        cities={cities}
-        status={status}
-        error={error}
-        onSelect={handleCitySelect}
-        onRemove={(id) => remove(id).catch(() => {})}
-        onReload={reload}
-      />
+      <div className="right-column">
+        <SearchBox onSelect={handlePlaceSelect} />
+        <CityList
+          cities={cities}
+          status={status}
+          error={error}
+          onSelect={handleCitySelect}
+          onRemove={(id) => remove(id).catch(() => {})}
+          onReload={reload}
+        />
+      </div>
 
       <section className="map-card" aria-label="Информация о карте">
         <div className="card-eyebrow"><span className="eyebrow-line" /> ПОГОДНАЯ СТАНЦИЯ</div>
@@ -359,8 +446,8 @@ function App() {
           </span>
           <span className="live-badge"><span /> КАРТА</span>
         </div>
-        <button className="locate-button" type="button" onClick={locateDefaultCity}>
-          <span aria-hidden="true">◎</span> Вернуться в начало
+        <button className="locate-button" type="button" onClick={returnHome}>
+          <span aria-hidden="true">◎</span> {homeTarget ? `Вернуться в ${homeTarget.name}` : 'Вернуться в начало'}
         </button>
       </section>
 

@@ -15,6 +15,18 @@ const CURRENT_FIELDS = [
     'wind_gusts_10m'
 ].join(',');
 
+const HOURLY_FIELDS = [
+    'temperature_2m',
+    'weather_code',
+    'precipitation_probability',
+    'is_day'
+].join(',');
+
+const HOURLY_HOURS_AHEAD = 6;
+
+// Меняется при изменении формы payload: кэш со старой версией считается промахом
+const PAYLOAD_VERSION = 2;
+
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 5000;
 
 class UpstreamError extends Error {
@@ -25,12 +37,34 @@ class UpstreamError extends Error {
     }
 }
 
+function normalizeHourly(entry) {
+    const times = entry.hourly?.time || [];
+    const temperatures = entry.hourly?.temperature_2m || [];
+    const codes = entry.hourly?.weather_code || [];
+    const probabilities = entry.hourly?.precipitation_probability || [];
+    const dayFlags = entry.hourly?.is_day || [];
+
+    // первый элемент — текущий час, показываем следующие
+    return times.slice(1, 1 + HOURLY_HOURS_AHEAD).map((time, index) => {
+        const offset = index + 1;
+
+        return {
+            time: time,
+            temperature: temperatures[offset],
+            weatherCode: codes[offset],
+            precipitationProbability: probabilities[offset],
+            isDay: dayFlags[offset]
+        };
+    });
+}
+
 // Open-Meteo при нескольких координатах возвращает массив, при одной — объект.
 // Приводим оба случая к единому виду.
 function normalizeForecastEntry(entry) {
     const current = entry.current;
 
     return {
+        v: PAYLOAD_VERSION,
         latitude: entry.latitude,
         longitude: entry.longitude,
         temperature: current.temperature_2m,
@@ -43,7 +77,8 @@ function normalizeForecastEntry(entry) {
         pressure: Math.round(current.pressure_msl),
         windSpeed: current.wind_speed_10m,
         windDirection: current.wind_direction_10m,
-        windGusts: current.wind_gusts_10m
+        windGusts: current.wind_gusts_10m,
+        hourly: normalizeHourly(entry)
     };
 }
 
@@ -57,6 +92,9 @@ async function fetchWeatherForPoints(points) {
     url.searchParams.set('latitude', points.map((point) => point.latitude).join(','));
     url.searchParams.set('longitude', points.map((point) => point.longitude).join(','));
     url.searchParams.set('current', CURRENT_FIELDS);
+    url.searchParams.set('hourly', HOURLY_FIELDS);
+    url.searchParams.set('forecast_hours', String(HOURLY_HOURS_AHEAD + 1));
+    url.searchParams.set('timezone', 'auto');
 
     let response;
 
@@ -124,6 +162,7 @@ async function searchPlaces(query) {
 
 module.exports = {
     UpstreamError,
+    PAYLOAD_VERSION,
     fetchWeatherForPoints,
     searchPlaces
 };

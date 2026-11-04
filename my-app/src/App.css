@@ -353,16 +353,32 @@
   }
 }
 
-/* ==== Сохранённые города ==== */
+/* ==== Правая колонка: поиск + города ==== */
 
-.city-panel {
+.right-column {
   position: absolute;
   z-index: 2;
   top: 84px;
   right: 24px;
   display: flex;
   width: 264px;
-  max-height: 46vh;
+  max-height: calc(100dvh - 130px);
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.right-column > * {
+  pointer-events: auto;
+}
+
+.city-panel {
+  position: static;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-height: none;
+  display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 14px;
@@ -623,4 +639,64 @@
   color: #6e8081;
   font-size: 10px;
   font-weight: 500;
+}
+
+/* ==== Почасовой прогноз и сохранение ==== */
+
+.weather-popup-hourly {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+
+.hour-chip {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 5px 2px;
+  border-radius: 8px;
+  background: rgba(219, 233, 231, 0.65);
+}
+
+.hour-chip-time {
+  color: #6e8081;
+  font-size: 9px;
+}
+
+.hour-chip-icon {
+  font-size: 13px;
+}
+
+.hour-chip-temp {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.hour-chip-pop {
+  color: #1e88e5;
+  font-size: 8px;
+}
+
+.weather-popup-save {
+  display: block;
+  width: 100%;
+  padding: 9px;
+  border: 0;
+  border-radius: 9px;
+  background: #df8754;
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background 150ms ease;
+}
+
+.weather-popup-save:hover:enabled {
+  background: #c9713f;
+}
+
+.weather-popup-save:disabled {
+  cursor: default;
+  opacity: 0.6;
 }

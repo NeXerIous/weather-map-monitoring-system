@@ -53,8 +53,10 @@ export function useCities(onDataChange) {
   }, [apply, fail])
 
   const save = useCallback(async (place) => {
-    await saveCity(place)
+    const createdCity = await saveCity(place)
     await load()
+
+    return createdCity
   }, [load])
 
   const remove = useCallback(async (id) => {

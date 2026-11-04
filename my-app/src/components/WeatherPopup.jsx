@@ -4,6 +4,11 @@ function formatTime(isoString) {
   return new Date(isoString).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 }
 
+// '2026-11-04T21:00' -> '21:00'
+function formatHour(isoHour) {
+  return isoHour.slice(11, 16)
+}
+
 function formatPlace(feature) {
   const { name, admin1, country } = feature.properties
   const extra = [admin1, country].filter(Boolean).join(', ')
@@ -11,7 +16,16 @@ function formatPlace(feature) {
   return extra ? `${name} · ${extra}` : name
 }
 
-export default function WeatherPopup({ feature, weather, loading, error, onRemove }) {
+export default function WeatherPopup({
+  feature,
+  weather,
+  loading,
+  error,
+  saving,
+  saveError,
+  onRemove,
+  onSave,
+}) {
   const condition = weather ? describeWeatherCode(weather.weatherCode, weather.isDay) : null
   const windDirection = weather ? windDirectionLabel(weather.windDirection) : null
 
@@ -52,7 +66,41 @@ export default function WeatherPopup({ feature, weather, loading, error, onRemov
             </div>
             <div><dt>Порывы</dt><dd>{weather.windGusts} км/ч</dd></div>
           </dl>
+
+          {weather.hourly?.length > 0 && (
+            <div className="weather-popup-hourly" aria-label="Почасовой прогноз">
+              {weather.hourly.map((hour) => {
+                const hourCondition = describeWeatherCode(hour.weatherCode, hour.isDay)
+
+                return (
+                  <div className="hour-chip" key={hour.time}>
+                    <span className="hour-chip-time">{formatHour(hour.time)}</span>
+                    <span className="hour-chip-icon" aria-hidden="true" title={hourCondition.label}>
+                      {hourCondition.icon}
+                    </span>
+                    <span className="hour-chip-temp">{Math.round(hour.temperature)}°</span>
+                    {hour.precipitationProbability > 0 && (
+                      <span className="hour-chip-pop">{hour.precipitationProbability}%</span>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </>
+      )}
+
+      {saveError && <p className="weather-popup-note is-error">{saveError}</p>}
+
+      {onSave && (
+        <button
+          className="weather-popup-save"
+          type="button"
+          onClick={onSave}
+          disabled={saving}
+        >
+          {saving ? 'Сохраняем…' : '★ Сохранить город'}
+        </button>
       )}
 
       {onRemove && (

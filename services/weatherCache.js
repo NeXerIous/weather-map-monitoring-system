@@ -1,5 +1,6 @@
 const { Op } = require('sequelize');
 const { WeatherCache } = require('../models');
+const { PAYLOAD_VERSION } = require('./openMeteo');
 
 const CACHE_TTL_MS = Number(process.env.WEATHER_CACHE_TTL_MS) || 10 * 60 * 1000;
 const STALE_CLEANUP_MS = 60 * 60 * 1000;
@@ -12,10 +13,14 @@ function isFresh(fetchedAtMs) {
     return Date.now() - fetchedAtMs < CACHE_TTL_MS;
 }
 
+function isCurrentPayload(payload) {
+    return payload && payload.v === PAYLOAD_VERSION;
+}
+
 async function get(cacheKey) {
     const localEntry = memoryCache.get(cacheKey);
 
-    if (localEntry) {
+    if (localEntry && isCurrentPayload(localEntry.payload)) {
         if (isFresh(localEntry.fetchedAtMs)) {
             return {
                 ...localEntry.payload,
@@ -29,7 +34,7 @@ async function get(cacheKey) {
 
     const row = await WeatherCache.findByPk(cacheKey);
 
-    if (row && isFresh(row.fetchedAt.getTime())) {
+    if (row && isFresh(row.fetchedAt.getTime()) && isCurrentPayload(row.payload)) {
         memoryCache.set(cacheKey, {
             payload: row.payload,
             fetchedAtMs: row.fetchedAt.getTime()
