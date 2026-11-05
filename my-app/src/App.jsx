@@ -6,11 +6,13 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './App.css'
 import { fetchPointForecast } from './api/weather.js'
 import CityList from './components/CityList.jsx'
+import LayerSwitcher from './components/LayerSwitcher.jsx'
 import SearchBox from './components/SearchBox.jsx'
 import WeatherPopup from './components/WeatherPopup.jsx'
 import { useCities } from './hooks/useCities.js'
 import { useViewportWeather } from './hooks/useViewportWeather.js'
-import { temperatureColorExpression } from './lib/colorScale.js'
+import { renderWeatherField } from './lib/fieldRender.js'
+import { DEFAULT_WEATHER_LAYER, WEATHER_LAYERS, labelExpressionFor } from './lib/weatherLayers.js'
 
 setWorkerUrl(workerUrl)
 
@@ -18,7 +20,6 @@ const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 const INITIAL_CENTER = [25.817, 53.591]
 const EMPTY_GEOJSON = { type: 'FeatureCollection', features: [] }
 const UNCLUSTERED_FILTER = ['!', ['has', 'point_count']]
-const STYLE_WATCHDOG_MS = 5000
 
 function App() {
   const mapContainer = useRef(null)
@@ -30,11 +31,16 @@ function App() {
   const popupRef = useRef(null)
   const openWeatherPopupRef = useRef(null)
   const removeFromPopupRef = useRef(null)
+  const redrawWeatherFieldRef = useRef(null)
+  const weatherFieldCanvasRef = useRef(null)
+  const liveGeojsonRef = useRef(EMPTY_GEOJSON)
+  const liveBboxRef = useRef(null)
   const [mapCenter, setMapCenter] = useState(INITIAL_CENTER)
   const [mapReady, setMapReady] = useState(false)
   const [liveCount, setLiveCount] = useState(0)
   const [liveError, setLiveError] = useState(null)
   const [homeTarget, setHomeTarget] = useState(null)
+  const [weatherParam, setWeatherParam] = useState(DEFAULT_WEATHER_LAYER)
 
   // Данные городов обновляют слой карты напрямую, в обход ререндеров React
   const applyCitiesGeojson = useCallback((geojson) => {
@@ -44,10 +50,48 @@ function App() {
 
   const { cities, status, error, reload, save, remove } = useCities(applyCitiesGeojson)
 
-  const applyLiveGeojson = useCallback((geojson) => {
+  // Перерисовка гладкого поля погоды под текущий параметр
+  const redrawWeatherField = useCallback(() => {
+    const map = mapInstance.current
+    const canvas = weatherFieldCanvasRef.current
+    const source = map?.getSource('weather-field')
+
+    if (!map || !canvas || !source) return
+
+    const layerDef = WEATHER_LAYERS[weatherParam]
+    const fieldBbox = renderWeatherField(canvas, liveGeojsonRef.current, layerDef)
+
+    if (fieldBbox) {
+      source.setCoordinates([
+        [fieldBbox.west, fieldBbox.north],
+        [fieldBbox.east, fieldBbox.north],
+        [fieldBbox.east, fieldBbox.south],
+        [fieldBbox.west, fieldBbox.south],
+      ])
+      map.setLayoutProperty('live-labels', 'text-field', labelExpressionFor(weatherParam))
+    }
+  }, [weatherParam])
+
+  useEffect(() => {
+    redrawWeatherFieldRef.current = redrawWeatherField
+  })
+
+  // Смена параметра слоя — перерисовать поле
+  useEffect(() => {
+    redrawWeatherField()
+  }, [redrawWeatherField])
+
+  const applyLiveGeojson = useCallback((geojson, meta) => {
     pendingLiveRef.current = geojson
+    liveGeojsonRef.current = geojson
     liveSourceRef.current?.setData(geojson)
+
+    if (meta?.bbox) {
+      liveBboxRef.current = meta.bbox
+    }
+
     setLiveCount(geojson.features.length)
+    redrawWeatherFieldRef.current?.()
   }, [])
 
   const handleLiveError = useCallback((message) => {
@@ -179,6 +223,10 @@ function App() {
       attributionControl: false,
     })
     mapInstance.current = map
+
+    if (import.meta.env.DEV) {
+      window.__map = map // отладочный доступ в dev-режиме
+    }
     map.addControl(new NavigationControl({ showCompass: true }), 'bottom-right')
     map.addControl(new AttributionControl({ compact: true }), 'bottom-left')
     map.on('moveend', () => {
@@ -186,16 +234,26 @@ function App() {
       setMapCenter([center.lng, center.lat])
     })
 
-    // OpenFreeMap изредка не завершает первую загрузку стиля (флаки сети/воркеров):
-    // если стиль не загрузился за 5 секунд, перезапускаем его загрузку
-    const styleWatchdog = setTimeout(() => {
-      if (!map.isStyleLoaded()) {
+    // OpenFreeMap изредка подвешивает первую загрузку стиля (флаки сети):
+    // перезапускаем с нарастающей паузой — каждая попытка получает
+    // неограниченное время, интервал не должен её обрывать
+    let styleRetryDelay = 5000
+    let styleRetryTimer
+
+    const scheduleStyleRetry = () => {
+      styleRetryTimer = setTimeout(() => {
+        if (map.isStyleLoaded()) return
+
         map.setStyle(MAP_STYLE)
-      }
-    }, STYLE_WATCHDOG_MS)
+        styleRetryDelay = Math.min(styleRetryDelay * 2, 40000)
+        scheduleStyleRetry()
+      }, styleRetryDelay)
+    }
+
+    scheduleStyleRetry()
 
     map.once('load', () => {
-      clearTimeout(styleWatchdog)
+      clearTimeout(styleRetryTimer)
 
       // Повторный 'load' после перезапуска стиля: не дублируем слои
       if (map.getSource('live-grid')) {
@@ -284,16 +342,27 @@ function App() {
         },
       })
 
-      // Живая температура вьюпорта: мягкие цветные пятна (GPU-интерполяция цвета)
+      // Гладкое поле погоды: canvas с билинейной интерполяцией сетки,
+      // WebGL растягивает его с линейной фильтрацией — вид как у Windy
+      const fieldCanvas = document.createElement('canvas')
+      weatherFieldCanvasRef.current = fieldCanvas
+      map.addSource('weather-field', {
+        type: 'canvas',
+        canvas: fieldCanvas,
+        coordinates: [
+          [INITIAL_CENTER[0] - 1, INITIAL_CENTER[1] + 1],
+          [INITIAL_CENTER[0] + 1, INITIAL_CENTER[1] + 1],
+          [INITIAL_CENTER[0] + 1, INITIAL_CENTER[1] - 1],
+          [INITIAL_CENTER[0] - 1, INITIAL_CENTER[1] - 1],
+        ],
+      })
       map.addLayer({
-        id: 'live-dots',
-        type: 'circle',
-        source: 'live-grid',
+        id: 'weather-field-layer',
+        type: 'raster',
+        source: 'weather-field',
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 18, 9, 42, 13, 70],
-          'circle-color': temperatureColorExpression(),
-          'circle-opacity': 0.6,
-          'circle-blur': 0.5,
+          'raster-opacity': 0.55,
+          'raster-fade-duration': 250,
         },
       }, 'cities-halo')
       map.addLayer({
@@ -302,7 +371,7 @@ function App() {
         source: 'live-grid',
         minzoom: 9,
         layout: {
-          'text-field': ['concat', ['to-string', ['round', ['get', 'temperature']]], '°'],
+          'text-field': labelExpressionFor(DEFAULT_WEATHER_LAYER),
           'text-font': ['Noto Sans Bold'],
           'text-size': 13,
           'text-letter-spacing': 0.05,
@@ -315,16 +384,22 @@ function App() {
       }, 'cities-halo')
 
       map.on('click', (event) => {
-        const features = map.queryRenderedFeatures(event.point, { layers: ['cities-dot', 'live-dots'] })
+        const cityFeatures = map.queryRenderedFeatures(event.point, { layers: ['cities-dot'] })
 
-        if (features.length === 0) return
+        if (cityFeatures.length > 0) {
+          openWeatherPopupRef.current?.(cityFeatures[0], 'saved')
+          return
+        }
 
-        const cityFeature = features.find((feature) => feature.layer.id === 'cities-dot')
-
-        const target = cityFeature ?? features[0]
-        const mode = cityFeature ? 'saved' : 'live'
-
-        openWeatherPopupRef.current?.(target, mode)
+        // Погода в произвольной точке карты
+        openWeatherPopupRef.current?.({
+          type: 'Feature',
+          geometry: {
+            type: 'Point',
+            coordinates: [event.lngLat.lng, event.lngLat.lat],
+          },
+          properties: { name: 'Точка на карте' },
+        }, 'live')
       })
       map.on('click', 'clusters', (event) => {
         const cluster = event.features?.[0]
@@ -335,7 +410,7 @@ function App() {
           .getClusterExpansionZoom(cluster.properties.cluster_id)
           .then((zoom) => map.easeTo({ center: cluster.geometry.coordinates, zoom }))
       })
-      for (const layerId of ['cities-dot', 'live-dots', 'clusters']) {
+      for (const layerId of ['cities-dot', 'clusters']) {
         map.on('mouseenter', layerId, () => {
           map.getCanvas().style.cursor = 'pointer'
         })
@@ -345,6 +420,7 @@ function App() {
       }
 
       setMapReady(true)
+      redrawWeatherFieldRef.current?.()
     })
 
     return () => {
@@ -451,7 +527,7 @@ function App() {
         </button>
       </section>
 
-      <div className="map-hint"><span aria-hidden="true">✥</span> Цветные пятна — температура · клик по точке — детали</div>
+      <LayerSwitcher active={weatherParam} onChange={setWeatherParam} />
       <div className="map-attribution">Карта © OpenStreetMap · OpenFreeMap · Погода © Open-Meteo</div>
     </main>
   )

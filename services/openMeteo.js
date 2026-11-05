@@ -27,7 +27,7 @@ const HOURLY_HOURS_AHEAD = 6;
 // Меняется при изменении формы payload: кэш со старой версией считается промахом
 const PAYLOAD_VERSION = 2;
 
-const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 5000;
+const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 8000;
 
 class UpstreamError extends Error {
     constructor(message, status = 502) {

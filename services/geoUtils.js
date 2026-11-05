@@ -1,7 +1,7 @@
 // Точность ключа кэша: 0.05° ≈ 5.5 км — достаточная для «текущей погоды»
 const CACHE_COORDINATE_PRECISION = 0.05;
 
-const MAX_GRID_POINTS = 16;
+const MAX_GRID_POINTS = 25;
 
 function roundCoordinate(value) {
     const factor = 1 / CACHE_COORDINATE_PRECISION;
