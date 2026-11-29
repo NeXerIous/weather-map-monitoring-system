@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './App.css'
+import { API_BASE_URL } from './api/client.js'
 import { fetchPointForecast } from './api/weather.js'
 import CityList from './components/CityList.jsx'
 import LayerSwitcher from './components/LayerSwitcher.jsx'
@@ -60,6 +61,10 @@ function App() {
 
     const layerDef = WEATHER_LAYERS[weatherParam]
     const fieldBbox = renderWeatherField(canvas, liveGeojsonRef.current, layerDef)
+    const isTemperatureTiles = weatherParam === 'temperature'
+
+    map.setLayoutProperty('temperature-tiles-layer', 'visibility', isTemperatureTiles ? 'visible' : 'none')
+    map.setLayoutProperty('live-labels', 'visibility', isTemperatureTiles ? 'none' : 'visible')
 
     if (fieldBbox) {
       source.setCoordinates([
@@ -69,6 +74,9 @@ function App() {
         [fieldBbox.west, fieldBbox.south],
       ])
       map.setLayoutProperty('live-labels', 'text-field', labelExpressionFor(weatherParam))
+      map.setLayoutProperty('weather-field-layer', 'visibility', isTemperatureTiles ? 'none' : 'visible')
+    } else {
+      map.setLayoutProperty('weather-field-layer', 'visibility', 'none')
     }
   }, [weatherParam])
 
@@ -98,7 +106,7 @@ function App() {
     setLiveError(message)
   }, [])
 
-  useViewportWeather(mapInstance, applyLiveGeojson, handleLiveError, mapReady)
+  useViewportWeather(mapInstance, applyLiveGeojson, handleLiveError, mapReady && weatherParam !== 'temperature')
 
   const removeFromPopup = useCallback((feature) => {
     remove(feature.properties.id)
@@ -365,6 +373,23 @@ function App() {
           'raster-fade-duration': 250,
         },
       }, 'cities-halo')
+      map.addSource('temperature-tiles', {
+        type: 'raster',
+        tiles: [`${API_BASE_URL}/forecast/tiles/temperature/{z}/{x}/{y}.png`],
+        tileSize: 256,
+        minzoom: 0,
+        maxzoom: 8,
+        attribution: 'Weather data © Open-Meteo',
+      })
+      map.addLayer({
+        id: 'temperature-tiles-layer',
+        type: 'raster',
+        source: 'temperature-tiles',
+        paint: {
+          'raster-opacity': 0.55,
+          'raster-fade-duration': 250,
+        },
+      }, 'cities-halo')
       map.addLayer({
         id: 'live-labels',
         type: 'symbol',
@@ -372,6 +397,7 @@ function App() {
         minzoom: 9,
         layout: {
           'text-field': labelExpressionFor(DEFAULT_WEATHER_LAYER),
+          visibility: 'none',
           'text-font': ['Noto Sans Bold'],
           'text-size': 13,
           'text-letter-spacing': 0.05,
@@ -477,7 +503,9 @@ function App() {
     ? 'Загрузка карты'
     : liveError
       ? `Ошибка погоды · городов: ${cities.length}`
-      : `Карта готова · городов: ${cities.length} · точек: ${liveCount}`
+      : weatherParam === 'temperature'
+        ? `Карта готова · городов: ${cities.length} · температура: тайлы`
+        : `Карта готова · городов: ${cities.length} · точек: ${liveCount}`
 
   return (
     <main className="map-app">

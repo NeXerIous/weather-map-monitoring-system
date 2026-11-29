@@ -21,9 +21,9 @@ function validateCoordinates(query) {
 }
 
 async function getForecastPoint(req, res) {
-    const point = validateCoordinates(req.query);
+    const requestedPoint = validateCoordinates(req.query);
 
-    if (!point) {
+    if (!requestedPoint) {
         return res.status(400).json({
             error: {
                 message: 'Укажите корректные координаты: lat от -90 до 90, lon от -180 до 180'
@@ -31,6 +31,7 @@ async function getForecastPoint(req, res) {
         });
     }
 
+    const point = geoUtils.canonicalizePoint(requestedPoint);
     const cacheKey = geoUtils.buildCacheKey(point.latitude, point.longitude);
     const cachedWeather = await weatherCache.get(cacheKey);
 
@@ -70,45 +71,50 @@ async function getForecastGrid(req, res) {
         });
     }
 
-    const points = geoUtils.buildViewportGrid(bbox, requestedCount);
+    const pointsByKey = new Map();
 
-    // Сначала кэш: догружаем наружу только промахи одним батч-запросом
-    const cachedByPoint = new Map();
-    const missedPoints = [];
-
-    for (const point of points) {
-        const cacheKey = geoUtils.buildCacheKey(point.latitude, point.longitude);
-        const cachedWeather = await weatherCache.get(cacheKey);
-
-        if (cachedWeather) {
-            cachedByPoint.set(cacheKey, cachedWeather);
-        } else {
-            missedPoints.push(point);
-        }
+    for (const requestedPoint of geoUtils.buildViewportGrid(bbox, requestedCount)) {
+        const point = geoUtils.canonicalizePoint(requestedPoint);
+        pointsByKey.set(geoUtils.buildCacheKey(point.latitude, point.longitude), point);
     }
+
+    const points = [...pointsByKey.values()];
+
+    // Пакетно читаем L1/L2, а наружу запрашиваем только промахи.
+    const cacheKeyByPoint = new Map(points.map((point) => [
+        point,
+        geoUtils.buildCacheKey(point.latitude, point.longitude)
+    ]));
+    const cachedByPoint = await weatherCache.getMany([...cacheKeyByPoint.values()]);
+    const missedPoints = points.filter((point) => {
+        return !cachedByPoint.has(geoUtils.buildCacheKey(point.latitude, point.longitude));
+    });
 
     const fetchedByPoint = new Map();
 
     if (missedPoints.length > 0) {
         const fetchedWeather = await openMeteo.fetchWeatherForPoints(missedPoints);
+        const cacheEntries = [];
 
         for (let index = 0; index < missedPoints.length; index += 1) {
             const cacheKey = geoUtils.buildCacheKey(missedPoints[index].latitude, missedPoints[index].longitude);
             const weather = fetchedWeather[index];
 
-            await weatherCache.set(cacheKey, weather);
+            cacheEntries.push({ cacheKey, payload: weather });
             fetchedByPoint.set(cacheKey, {
                 ...weather,
                 cached: false,
                 fetchedAt: new Date().toISOString()
             });
         }
+
+        await weatherCache.setMany(cacheEntries);
     }
 
     res.status(200).json({
         type: 'FeatureCollection',
         features: points.map((point) => {
-            const cacheKey = geoUtils.buildCacheKey(point.latitude, point.longitude);
+            const cacheKey = cacheKeyByPoint.get(point);
             const weather = cachedByPoint.get(cacheKey) || fetchedByPoint.get(cacheKey);
 
             return {

@@ -5,12 +5,32 @@ const MAX_GRID_POINTS = 25;
 
 function roundCoordinate(value) {
     const factor = 1 / CACHE_COORDINATE_PRECISION;
+    const rounded = Math.round(value * factor) / factor;
 
-    return Math.round(value * factor) / factor;
+    return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function canonicalizePoint(point) {
+    const latitude = roundCoordinate(point.latitude);
+    let longitude = roundCoordinate(point.longitude);
+
+    if (longitude >= 180) {
+        longitude = -180;
+    }
+
+    return { latitude, longitude };
 }
 
 function buildCacheKey(latitude, longitude) {
-    return `${roundCoordinate(latitude)},${roundCoordinate(longitude)}`;
+    const point = canonicalizePoint({ latitude, longitude });
+
+    return `point:v3:${point.latitude.toFixed(2)},${point.longitude.toFixed(2)}`;
+}
+
+function buildTemperatureCacheKey(latitude, longitude) {
+    const point = canonicalizePoint({ latitude, longitude });
+
+    return `temperature:v1:${point.latitude.toFixed(2)},${point.longitude.toFixed(2)}`;
 }
 
 function validateBbox(query) {
@@ -66,7 +86,9 @@ function buildViewportGrid(bbox, maxPoints = MAX_GRID_POINTS) {
 module.exports = {
     MAX_GRID_POINTS,
     roundCoordinate,
+    canonicalizePoint,
     buildCacheKey,
+    buildTemperatureCacheKey,
     validateBbox,
     buildViewportGrid
 };

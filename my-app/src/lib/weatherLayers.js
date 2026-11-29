@@ -67,7 +67,7 @@ export const WEATHER_LAYERS = {
     ],
   },
   precipitation: {
-    label: 'Осадки',
+    label: 'Осадки · модель',
     unit: 'мм',
     property: 'precipitation',
     formatLabel: (value) => (value > 0 ? value.toFixed(1) : '0'),

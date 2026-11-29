@@ -25,7 +25,7 @@ const HOURLY_FIELDS = [
 const HOURLY_HOURS_AHEAD = 6;
 
 // Меняется при изменении формы payload: кэш со старой версией считается промахом
-const PAYLOAD_VERSION = 2;
+const PAYLOAD_VERSION = 3;
 
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 8000;
 
@@ -120,6 +120,46 @@ async function fetchWeatherForPoints(points) {
     return entries.map(normalizeForecastEntry);
 }
 
+async function fetchTemperaturesForPoints(points) {
+    if (points.length === 0) {
+        return [];
+    }
+
+    const url = new URL(FORECAST_BASE_URL);
+    url.searchParams.set('latitude', points.map((point) => point.latitude).join(','));
+    url.searchParams.set('longitude', points.map((point) => point.longitude).join(','));
+    url.searchParams.set('current', 'temperature_2m');
+    url.searchParams.set('timezone', 'auto');
+
+    let response;
+
+    try {
+        response = await fetch(url, {
+            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+        });
+    } catch (error) {
+        if (error.name === 'TimeoutError' || error.name === 'AbortError') {
+            throw new UpstreamError('Сервис погоды не ответил вовремя', 504);
+        }
+
+        throw new UpstreamError('Сервис погоды недоступен', 502);
+    }
+
+    if (!response.ok) {
+        throw new UpstreamError('Сервис погоды вернул ошибку', 502);
+    }
+
+    const data = await response.json();
+    const entries = Array.isArray(data) ? data : [data];
+
+    return entries.map((entry) => ({
+        v: PAYLOAD_VERSION,
+        latitude: entry.latitude,
+        longitude: entry.longitude,
+        temperature: entry.current?.temperature_2m
+    }));
+}
+
 async function searchPlaces(query) {
     const url = new URL(GEOCODING_BASE_URL);
     url.searchParams.set('name', query);
@@ -164,5 +204,6 @@ module.exports = {
     UpstreamError,
     PAYLOAD_VERSION,
     fetchWeatherForPoints,
+    fetchTemperaturesForPoints,
     searchPlaces
 };
