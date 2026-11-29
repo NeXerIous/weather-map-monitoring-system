@@ -120,15 +120,32 @@ async function fetchWeatherForPoints(points) {
     return entries.map(normalizeForecastEntry);
 }
 
-async function fetchTemperaturesForPoints(points) {
+// Поля Open-Meteo `current` для каждого слоя тайлов
+const LAYER_CURRENT_FIELDS = {
+    temperature: 'temperature_2m',
+    wind: 'wind_speed_10m',
+    humidity: 'relative_humidity_2m',
+    pressure: 'pressure_msl',
+    cloudCover: 'cloud_cover',
+    precipitation: 'precipitation'
+};
+
+// Лёгкий батч-запрос одного параметра для набора точек (без hourly)
+async function fetchLayerValuesForPoints(layer, points) {
     if (points.length === 0) {
         return [];
+    }
+
+    const field = LAYER_CURRENT_FIELDS[layer];
+
+    if (!field) {
+        throw new UpstreamError('Неизвестный слой погоды', 400);
     }
 
     const url = new URL(FORECAST_BASE_URL);
     url.searchParams.set('latitude', points.map((point) => point.latitude).join(','));
     url.searchParams.set('longitude', points.map((point) => point.longitude).join(','));
-    url.searchParams.set('current', 'temperature_2m');
+    url.searchParams.set('current', field);
     url.searchParams.set('timezone', 'auto');
 
     let response;
@@ -156,7 +173,7 @@ async function fetchTemperaturesForPoints(points) {
         v: PAYLOAD_VERSION,
         latitude: entry.latitude,
         longitude: entry.longitude,
-        temperature: entry.current?.temperature_2m
+        value: entry.current?.[field]
     }));
 }
 
@@ -203,7 +220,8 @@ async function searchPlaces(query) {
 module.exports = {
     UpstreamError,
     PAYLOAD_VERSION,
+    LAYER_CURRENT_FIELDS,
     fetchWeatherForPoints,
-    fetchTemperaturesForPoints,
+    fetchLayerValuesForPoints,
     searchPlaces
 };

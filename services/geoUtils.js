@@ -27,10 +27,12 @@ function buildCacheKey(latitude, longitude) {
     return `point:v3:${point.latitude.toFixed(2)},${point.longitude.toFixed(2)}`;
 }
 
-function buildTemperatureCacheKey(latitude, longitude) {
+// Ключ кэша значения для слоя тайлов: `${layer}:v1:lat,lon` —
+// каждая ячейка фиксированной сетки хранит значение конкретного слоя
+function buildLayerCacheKey(layer, latitude, longitude) {
     const point = canonicalizePoint({ latitude, longitude });
 
-    return `temperature:v1:${point.latitude.toFixed(2)},${point.longitude.toFixed(2)}`;
+    return `${layer}:v1:${point.latitude.toFixed(2)},${point.longitude.toFixed(2)}`;
 }
 
 function validateBbox(query) {
@@ -88,7 +90,7 @@ module.exports = {
     roundCoordinate,
     canonicalizePoint,
     buildCacheKey,
-    buildTemperatureCacheKey,
+    buildLayerCacheKey,
     validateBbox,
     buildViewportGrid
 };

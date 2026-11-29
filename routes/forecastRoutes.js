@@ -6,6 +6,6 @@ const router = express.Router();
 
 router.get('/point', forecastController.getForecastPoint);
 router.get('/grid', forecastController.getForecastGrid);
-router.get('/tiles/temperature/:z/:x/:y.png', forecastTileController.getTemperatureTile);
+router.get('/tiles/:layer/:z/:x/:y.png', forecastTileController.getWeatherTile);
 
 module.exports = router;
