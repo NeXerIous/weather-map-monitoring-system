@@ -105,12 +105,27 @@ function App() {
     updateWeatherOverlays()
   }, [updateWeatherOverlays])
 
-  // Метаданные предпрогрева (если прогрев ещё не запускали — мира просто нет)
+  // Метаданные предпрогрева: опрашиваем с повторами — страница могла быть
+  // открыта раньше, чем прогрев создал файлы
   useEffect(() => {
-    fetch(`${API_BASE_URL}/forecast/world/meta.json`)
-      .then((response) => (response.ok ? response.json() : null))
-      .then((meta) => setWorldMeta(meta))
-      .catch(() => setWorldMeta(null))
+    let cancelled = false
+
+    const load = () => {
+      fetch(`${API_BASE_URL}/forecast/world/meta.json`)
+        .then((response) => (response.ok ? response.json() : Promise.reject(new Error('нет meta.json'))))
+        .then((meta) => {
+          if (!cancelled) setWorldMeta(meta)
+        })
+        .catch(() => {
+          if (!cancelled) setTimeout(load, 30000)
+        })
+    }
+
+    load()
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const removeFromPopup = useCallback((feature) => {
@@ -358,7 +373,9 @@ function App() {
 
       // Погодное поле: XYZ-тайлы серверного рендера активного слоя.
       // Выше maxzoom MapLibre растягивает последний зум — детализации
-      // больше, чем даёт метеомодель, не появляется
+      // больше, чем даёт метеомодель, не появляется.
+      // minzoom слоя = WORLD_MAX_ZOOM: ниже него работает world-слой из
+      // предпрогрева — тайлы и бюджет Open-Meteo на дальних зумах не тратятся
       map.addSource('weather-tiles', {
         type: 'raster',
         tiles: [tilesUrlFor(DEFAULT_WEATHER_LAYER)],
@@ -371,6 +388,8 @@ function App() {
         id: 'weather-tiles-layer',
         type: 'raster',
         source: 'weather-tiles',
+        minzoom: WORLD_MAX_ZOOM,
+        maxzoom: MAX_TILE_ZOOM,
         paint: {
           'raster-opacity': 0.55,
           'raster-fade-duration': 250,
