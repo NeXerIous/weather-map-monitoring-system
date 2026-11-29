@@ -33,36 +33,77 @@ const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 8000;
 // многоточечный запрос стоит по числу точек). Перд много-точечным вызовом,
 // если бюджет почти исчерпан, дожидаемся сброса окна; на 429 берём паузу.
 const rateLimit = { remaining: null, resetAt: 0, cooldownUntil: 0 };
+// Статистика для счётчика лимитов (/forecast/rate-limit)
+const rateStats = {
+    calls: 0,
+    throttled: 0,
+    errors: 0,
+    lastError: null,
+    remaining: null,
+    limit: null,
+    resetAt: 0,
+    cooldownUntil: 0,
+    updatedAt: 0
+};
 const RATE_LIMIT_SAFETY_MARGIN = 25;
 const RATE_LIMIT_COOLDOWN_MS = 15000;
 const RATE_LIMIT_MAX_WAIT_MS = 65000;
 
-async function pacedFetch(url) {
+function getRateStats() {
+    return {
+        ...rateStats,
+        inCooldown: Date.now() < rateLimit.cooldownUntil,
+        secondsToReset: rateLimit.resetAt > 0 ? Math.max(0, Math.round((rateLimit.resetAt - Date.now()) / 1000)) : null
+    };
+}
+
+async function pacedFetch(url, options = {}) {
+    const maxWaitMs = options.maxWaitMs ?? RATE_LIMIT_MAX_WAIT_MS;
     const now = Date.now();
     const budgetExhausted = rateLimit.remaining !== null && rateLimit.remaining < RATE_LIMIT_SAFETY_MARGIN;
     const waitUntil = Math.max(rateLimit.cooldownUntil, budgetExhausted ? rateLimit.resetAt : 0);
 
     if (waitUntil > now) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(waitUntil - now, RATE_LIMIT_MAX_WAIT_MS)));
+        await new Promise((resolve) => setTimeout(resolve, Math.min(waitUntil - now, maxWaitMs)));
     }
 
     const response = await fetch(url, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+
+    rateStats.calls += 1;
 
     const remaining = Number(response.headers.get('x-ratelimit-remaining'));
 
     if (Number.isFinite(remaining)) {
         rateLimit.remaining = remaining;
+        rateStats.remaining = remaining;
+    }
+
+    const limit = Number(response.headers.get('x-ratelimit-limit'));
+
+    if (Number.isFinite(limit)) {
+        rateLimit.limit = limit;
+        rateStats.limit = limit;
     }
 
     const reset = Number(response.headers.get('x-ratelimit-reset'));
 
     if (Number.isFinite(reset)) {
         rateLimit.resetAt = reset * 1000;
+        rateStats.resetAt = reset * 1000;
     }
 
     if (response.status === 429) {
         rateLimit.cooldownUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+        rateStats.cooldownUntil = rateLimit.cooldownUntil;
+        rateStats.throttled += 1;
     }
+
+    if (!response.ok) {
+        rateStats.errors += 1;
+        rateStats.lastError = `${response.status} (${url.host})`;
+    }
+
+    rateStats.updatedAt = Date.now();
 
     return response;
 }
@@ -262,6 +303,8 @@ async function searchPlaces(query) {
 module.exports = {
     UpstreamError,
     PAYLOAD_VERSION,
+    pacedFetch,
+    getRateStats,
     LAYER_CURRENT_FIELDS,
     fetchWeatherForPoints,
     fetchLayerValuesForPoints,

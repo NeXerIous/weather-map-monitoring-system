@@ -8,10 +8,12 @@ import { API_BASE_URL } from './api/client.js'
 import { fetchPointForecast } from './api/weather.js'
 import CityList from './components/CityList.jsx'
 import LayerSwitcher from './components/LayerSwitcher.jsx'
+import RateBadge from './components/RateBadge.jsx'
 import SearchBox from './components/SearchBox.jsx'
 import WeatherPopup from './components/WeatherPopup.jsx'
 import { useCities } from './hooks/useCities.js'
 import { DEFAULT_WEATHER_LAYER } from './lib/weatherLayers.js'
+import TimeSlider from './components/TimeSlider.jsx'
 
 setWorkerUrl(workerUrl)
 
@@ -20,10 +22,18 @@ const INITIAL_CENTER = [25.817, 53.591]
 const EMPTY_GEOJSON = { type: 'FeatureCollection', features: [] }
 const UNCLUSTERED_FILTER = ['!', ['has', 'point_count']]
 const MAX_TILE_ZOOM = 8
+// Слои с предпрогретой «Землёй» (world-PNG) и порог зума: издалека —
+// whole-world картинка из кэша, вблизи — живые тайлы актуальной погоды
+const WORLD_MAX_ZOOM = 6
+const PRECACHED_LAYERS = ['temperature', 'wind']
 
 // URL-шаблон XYZ-тайлов серверного рендера выбранного слоя
 function tilesUrlFor(layer) {
   return `${API_BASE_URL}/forecast/tiles/${layer}/{z}/{x}/{y}.png`
+}
+
+function worldUrlFor(layer, hour) {
+  return `${API_BASE_URL}/forecast/world/${layer}/${String(hour).padStart(2, '0')}.png`
 }
 
 function App() {
@@ -34,10 +44,14 @@ function App() {
   const popupRef = useRef(null)
   const openWeatherPopupRef = useRef(null)
   const removeFromPopupRef = useRef(null)
+  const weatherOverlayUpdateRef = useRef(null)
   const [mapCenter, setMapCenter] = useState(INITIAL_CENTER)
   const [mapReady, setMapReady] = useState(false)
   const [homeTarget, setHomeTarget] = useState(null)
   const [weatherParam, setWeatherParam] = useState(DEFAULT_WEATHER_LAYER)
+  const [worldHour, setWorldHour] = useState(0)
+  const [worldMeta, setWorldMeta] = useState(null)
+  const [worldZoomActive, setWorldZoomActive] = useState(false)
 
   // Данные городов обновляют слой карты напрямую, в обход ререндеров React
   const applyCitiesGeojson = useCallback((geojson) => {
@@ -56,6 +70,48 @@ function App() {
   useEffect(() => {
     if (mapReady) applyWeatherLayer(weatherParam)
   }, [weatherParam, mapReady, applyWeatherLayer])
+
+  // Смена часа world-слоя (для предпрогретых слоёв)
+  useEffect(() => {
+    if (!mapReady || !PRECACHED_LAYERS.includes(weatherParam)) return
+
+    mapInstance.current
+      ?.getSource(`world-${weatherParam}`)
+      ?.updateImage?.({ url: worldUrlFor(weatherParam, worldHour) })
+  }, [worldHour, weatherParam, mapReady])
+
+  // Мировой слой показывается только у предпрогретых слоёв на дальних зумах
+  const updateWeatherOverlays = useCallback(() => {
+    const map = mapInstance.current
+
+    if (!map || !mapReady) return
+
+    const useWorld = PRECACHED_LAYERS.includes(weatherParam)
+      && worldMeta !== null
+      && map.getZoom() <= WORLD_MAX_ZOOM
+
+    map.setLayoutProperty('weather-tiles-layer', 'visibility', useWorld ? 'none' : 'visible')
+
+    for (const layer of PRECACHED_LAYERS) {
+      map.setLayoutProperty(
+        `world-${layer}-layer`,
+        'visibility',
+        useWorld && weatherParam === layer ? 'visible' : 'none',
+      )
+    }
+  }, [weatherParam, worldMeta, mapReady])
+
+  useEffect(() => {
+    updateWeatherOverlays()
+  }, [updateWeatherOverlays])
+
+  // Метаданные предпрогрева (если прогрев ещё не запускали — мира просто нет)
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/forecast/world/meta.json`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((meta) => setWorldMeta(meta))
+      .catch(() => setWorldMeta(null))
+  }, [])
 
   const removeFromPopup = useCallback((feature) => {
     remove(feature.properties.id)
@@ -190,6 +246,10 @@ function App() {
       const center = map.getCenter()
       setMapCenter([center.lng, center.lat])
     })
+    map.on('zoomend', () => {
+      setWorldZoomActive(map.getZoom() <= WORLD_MAX_ZOOM)
+      weatherOverlayUpdateRef.current?.()
+    })
 
     // OpenFreeMap изредка подвешивает первую загрузку стиля (флаки сети):
     // перезапускаем с нарастающей паузой — каждая попытка получает
@@ -317,6 +377,31 @@ function App() {
         },
       }, 'cities-halo')
 
+      // Whole-world слои предпрогрева (v5): одна картинка на всю Землю,
+      // показываются на дальних зумах вместо живых тайлов
+      for (const layer of PRECACHED_LAYERS) {
+        map.addSource(`world-${layer}`, {
+          type: 'image',
+          url: worldUrlFor(layer, 0),
+          coordinates: [
+            [-180, 85.05],
+            [180, 85.05],
+            [180, -85.05],
+            [-180, -85.05],
+          ],
+        })
+        map.addLayer({
+          id: `world-${layer}-layer`,
+          type: 'raster',
+          source: `world-${layer}`,
+          layout: { visibility: 'none' },
+          paint: {
+            'raster-opacity': 0.55,
+            'raster-fade-duration': 250,
+          },
+        }, 'cities-halo')
+      }
+
       map.on('click', (event) => {
         const cityFeatures = map.queryRenderedFeatures(event.point, { layers: ['cities-dot'] })
 
@@ -426,6 +511,7 @@ function App() {
           <span className={`status-dot${mapReady ? ' is-ready' : ''}`} />
           {statusText}
         </div>
+        <RateBadge />
       </header>
 
       <div className="right-column">
@@ -458,6 +544,13 @@ function App() {
         </button>
       </section>
 
+      <TimeSlider
+        visible={PRECACHED_LAYERS.includes(weatherParam) && worldZoomActive && worldMeta !== null}
+        hour={worldHour}
+        hoursCount={worldMeta?.hours?.length ?? 25}
+        metaHours={worldMeta?.hours}
+        onChange={setWorldHour}
+      />
       <LayerSwitcher active={weatherParam} onChange={setWeatherParam} />
       <div className="map-attribution">Карта © OpenStreetMap · OpenFreeMap · Погода © Open-Meteo</div>
     </main>

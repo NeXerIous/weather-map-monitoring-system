@@ -9,6 +9,7 @@
     "dev": "nodemon server.js",
     "db:migrate": "npx sequelize-cli db:migrate",
     "db:create": "npx sequelize-cli db:create",
+    "precache": "node scripts/precache-world.js",
     "db:seed": "npx sequelize-cli db:seed:all",
     "db:undo": "npx sequelize-cli db:migrate:undo"
   },
