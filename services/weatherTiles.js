@@ -5,7 +5,10 @@ const { encodeRgbaPng } = require('./pngEncoder');
 const PALETTES = require('../my-app/src/lib/weatherPalettes.json');
 
 const TILE_SIZE = 256;
-const GRID_SEGMENTS = 8;
+// 5×5 выборок на тайл: дешевле по бюджету Open-Meteo (600 единиц/мин, многоточечный
+// запрос стоит по числу точек), а билинейная интерполяция всё равно сглаживает —
+// детальнее реального разрешения метеомодели (~7-11 км) всё равно не станет
+const GRID_SEGMENTS = 4;
 const MAX_TILE_ZOOM = 8;
 const ALLOWED_LAYERS = Object.keys(PALETTES);
 // Дождя меньше 0.1 мм не видно: пиксель прозрачный, чтобы не путать
@@ -13,8 +16,32 @@ const ALLOWED_LAYERS = Object.keys(PALETTES);
 const PRECIPITATION_VISIBLE_THRESHOLD = 0.1;
 const TILE_CACHE_TTL_MS = Number(process.env.WEATHER_TILE_CACHE_TTL_MS) || 60 * 60 * 1000;
 const TILE_CACHE_MAX_ENTRIES = Number(process.env.WEATHER_TILE_CACHE_MAX_ENTRIES) || 512;
+// Open-Meteo троттлит burst-нагрузку: при загрузке вьюпорта MapLibre просит
+// десятки тайлов разом. Ограничиваем параллельные вызовы наружу очередью
+const MAX_UPSTREAM_CONCURRENCY = Number(process.env.UPSTREAM_MAX_CONCURRENCY) || 2;
 const tileCache = new Map();
+const staleTileCache = new Map();
 const inFlightTiles = new Map();
+let runningUpstreamCalls = 0;
+const upstreamQueue = [];
+
+// Очередь на максимум N одновременных апстрим-вызовов
+function withUpstreamLimit(task) {
+    if (runningUpstreamCalls < MAX_UPSTREAM_CONCURRENCY) {
+        runningUpstreamCalls += 1;
+
+        return task().finally(() => {
+            runningUpstreamCalls -= 1;
+            const next = upstreamQueue.shift();
+
+            if (next) next();
+        });
+    }
+
+    return new Promise((resolve) => {
+        upstreamQueue.push(() => resolve(withUpstreamLimit(task)));
+    });
+}
 
 function pointForTilePosition(zoom, x, y, column, row) {
     const worldTiles = 2 ** zoom;
@@ -166,6 +193,8 @@ function getCachedTile(cacheKey) {
 
     if (!entry) return null;
     if (Date.now() - entry.createdAt >= TILE_CACHE_TTL_MS) {
+        // свежести нет, но сам тайл не выбрасываем: он идёт в fallback
+        staleTileCache.set(cacheKey, entry.png);
         tileCache.delete(cacheKey);
         return null;
     }
@@ -176,20 +205,38 @@ function getCachedTile(cacheKey) {
     return entry.png;
 }
 
+// Деградация вместо ошибки: если когда-то уже рендерили этот тайл,
+// при сбое апстрима отдаём устаревшую версию (погода «вчерашнего часа»
+// лучше дырки на карте)
+function getStaleTile(cacheKey) {
+    return staleTileCache.get(cacheKey) || null;
+}
+
 function rememberTile(cacheKey, png) {
     tileCache.delete(cacheKey);
+    staleTileCache.delete(cacheKey);
     tileCache.set(cacheKey, { png, createdAt: Date.now() });
 
     while (tileCache.size > TILE_CACHE_MAX_ENTRIES) {
-        tileCache.delete(tileCache.keys().next().value);
+        const oldestKey = tileCache.keys().next().value;
+
+        staleTileCache.set(oldestKey, tileCache.get(oldestKey).png);
+        tileCache.delete(oldestKey);
+    }
+
+    while (staleTileCache.size > TILE_CACHE_MAX_ENTRIES * 2) {
+        staleTileCache.delete(staleTileCache.keys().next().value);
     }
 }
 
 async function createTile(layer, zoom, x, y) {
-    const { grid, points } = buildTileSamples(layer, zoom, x, y);
-    const values = await loadSampleValues(layer, points);
+    // апстрим — под ограничителем параллелизма
+    return withUpstreamLimit(async () => {
+        const { grid, points } = buildTileSamples(layer, zoom, x, y);
+        const values = await loadSampleValues(layer, points);
 
-    return renderTile(layer, grid, values);
+        return renderTile(layer, grid, values);
+    });
 }
 
 async function getWeatherTile(layer, zoom, x, y) {
@@ -203,6 +250,16 @@ async function getWeatherTile(layer, zoom, x, y) {
         .then((png) => {
             rememberTile(cacheKey, png);
             return png;
+        })
+        .catch((tileError) => {
+            const stale = getStaleTile(cacheKey);
+
+            if (stale) {
+                console.error(`Тайл ${cacheKey}: апстрим сбоил, отдаю устаревшую версию —`, tileError.message);
+                return stale;
+            }
+
+            throw tileError;
         })
         .finally(() => inFlightTiles.delete(cacheKey));
 

@@ -29,6 +29,44 @@ const PAYLOAD_VERSION = 3;
 
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 8000;
 
+// Бюджетное окно Open-Meteo (заголовки x-ratelimit-*: 600 единиц/мин на IP,
+// многоточечный запрос стоит по числу точек). Перд много-точечным вызовом,
+// если бюджет почти исчерпан, дожидаемся сброса окна; на 429 берём паузу.
+const rateLimit = { remaining: null, resetAt: 0, cooldownUntil: 0 };
+const RATE_LIMIT_SAFETY_MARGIN = 25;
+const RATE_LIMIT_COOLDOWN_MS = 15000;
+const RATE_LIMIT_MAX_WAIT_MS = 65000;
+
+async function pacedFetch(url) {
+    const now = Date.now();
+    const budgetExhausted = rateLimit.remaining !== null && rateLimit.remaining < RATE_LIMIT_SAFETY_MARGIN;
+    const waitUntil = Math.max(rateLimit.cooldownUntil, budgetExhausted ? rateLimit.resetAt : 0);
+
+    if (waitUntil > now) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(waitUntil - now, RATE_LIMIT_MAX_WAIT_MS)));
+    }
+
+    const response = await fetch(url, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+
+    const remaining = Number(response.headers.get('x-ratelimit-remaining'));
+
+    if (Number.isFinite(remaining)) {
+        rateLimit.remaining = remaining;
+    }
+
+    const reset = Number(response.headers.get('x-ratelimit-reset'));
+
+    if (Number.isFinite(reset)) {
+        rateLimit.resetAt = reset * 1000;
+    }
+
+    if (response.status === 429) {
+        rateLimit.cooldownUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+    }
+
+    return response;
+}
+
 class UpstreamError extends Error {
     constructor(message, status = 502) {
         super(message);
@@ -99,9 +137,7 @@ async function fetchWeatherForPoints(points) {
     let response;
 
     try {
-        response = await fetch(url, {
-            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
-        });
+        response = await pacedFetch(url);
     } catch (error) {
         if (error.name === 'TimeoutError' || error.name === 'AbortError') {
             throw new UpstreamError('Сервис погоды не ответил вовремя', 504);
@@ -111,6 +147,10 @@ async function fetchWeatherForPoints(points) {
     }
 
     if (!response.ok) {
+        if (response.status === 429) {
+            throw new UpstreamError('Слишком много запросов к сервису погоды, повторите позже', 429);
+        }
+
         throw new UpstreamError('Сервис погоды вернул ошибку', 502);
     }
 
@@ -151,9 +191,7 @@ async function fetchLayerValuesForPoints(layer, points) {
     let response;
 
     try {
-        response = await fetch(url, {
-            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
-        });
+        response = await pacedFetch(url);
     } catch (error) {
         if (error.name === 'TimeoutError' || error.name === 'AbortError') {
             throw new UpstreamError('Сервис погоды не ответил вовремя', 504);
@@ -163,6 +201,12 @@ async function fetchLayerValuesForPoints(layer, points) {
     }
 
     if (!response.ok) {
+        // Open-Meteo троттлит burst-нагрузку (429) — это не «сервис упал»,
+        // а сигнал притормозить; прокидываем отдельный статус
+        if (response.status === 429) {
+            throw new UpstreamError('Слишком много запросов к сервису погоды, повторите позже', 429);
+        }
+
         throw new UpstreamError('Сервис погоды вернул ошибку', 502);
     }
 
@@ -187,9 +231,7 @@ async function searchPlaces(query) {
     let response;
 
     try {
-        response = await fetch(url, {
-            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
-        });
+        response = await pacedFetch(url);
     } catch (error) {
         if (error.name === 'TimeoutError' || error.name === 'AbortError') {
             throw new UpstreamError('Сервис геокодинга не ответил вовремя', 504);
