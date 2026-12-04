@@ -69,6 +69,7 @@ async function getCitiesGeoJSON(req, res) {
                     id: city.id,
                     name: city.name,
                     country: city.country,
+                    countryCode: city.countryCode,
                     admin1: city.admin1
                 }
             };

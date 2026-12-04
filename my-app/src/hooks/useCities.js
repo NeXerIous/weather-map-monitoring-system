@@ -9,60 +9,75 @@ export function useCities(onDataChange) {
   const [status, setStatus] = useState('loading')
   const [error, setError] = useState(null)
   const onChangedRef = useRef(onDataChange)
+  const currentFeatures = useRef([])
+  const loadVersion = useRef(0)
 
   useEffect(() => {
     onChangedRef.current = onDataChange
   })
 
   const apply = useCallback((geojson) => {
+    currentFeatures.current = geojson.features
     setCities(geojson.features)
     onChangedRef.current?.(geojson)
+    setError(null)
     setStatus('ready')
   }, [])
 
-  const fail = useCallback((message) => {
-    setError(message)
-    setStatus('error')
-  }, [])
+  const load = useCallback((signal) => {
+    const version = ++loadVersion.current
 
-  // Первичная загрузка — подпиской на промис, с отменой при размонтировании
-  useEffect(() => {
-    let cancelled = false
-
-    getCitiesGeoJSON().then(
+    return getCitiesGeoJSON(signal).then(
       (geojson) => {
-        if (!cancelled) apply(geojson)
+        if (!signal?.aborted && version === loadVersion.current) apply(geojson)
       },
       (loadError) => {
-        if (!cancelled) fail(loadError.message)
-      }
+        if (signal?.aborted || version !== loadVersion.current) return
+        setError(loadError.message)
+        setStatus('error')
+      },
     )
+  }, [apply])
 
-    return () => {
-      cancelled = true
-    }
-  }, [apply, fail])
-
-  // Повторная загрузка (после ошибки, сохранения или удаления)
-  const load = useCallback(async () => {
-    try {
-      apply(await getCitiesGeoJSON())
-    } catch (loadError) {
-      fail(loadError.message)
-    }
-  }, [apply, fail])
+  useEffect(() => {
+    const request = new AbortController()
+    load(request.signal)
+    return () => request.abort()
+  }, [load])
 
   const save = useCallback(async (place) => {
     const createdCity = await saveCity(place)
-    await load()
 
+    const { id, name, admin1, country, countryCode, longitude, latitude } = createdCity
+    const feature = {
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [longitude, latitude] },
+      properties: { id, name, admin1, country, countryCode },
+    }
+    const features = [...currentFeatures.current.filter((city) => city.properties.id !== id), feature]
+    features.sort((first, second) => first.properties.name.localeCompare(second.properties.name))
+    apply({ type: 'FeatureCollection', features })
+    load()
     return createdCity
-  }, [load])
+  }, [apply, load])
 
   const remove = useCallback(async (id) => {
-    await deleteCity(id)
-    await load()
+    try {
+      await deleteCity(id)
+    } catch (deleteError) {
+      if (deleteError.status !== 404) throw deleteError
+    }
+
+    const features = currentFeatures.current.filter((city) => city.properties.id !== id)
+    apply({ type: 'FeatureCollection', features })
+    load()
+  }, [apply, load])
+
+  const reload = useCallback(() => {
+    setError(null)
+    setStatus('loading')
+    return load()
   }, [load])
 
-  return { cities, status, error, reload: load, save, remove }
+  return { cities, status, error, reload, save, remove }
 }

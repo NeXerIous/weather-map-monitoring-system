@@ -1,38 +1,38 @@
-// Офлайн-предпрогрев «Земель» v5:
-// 1. качает глобальную сетку 5°×5° (72×36 = 2592 точки) с почасовым прогнозом
-//    на 25 часов (температура + ветер) — ~5200 единиц бюджета Open-Meteo;
-// 2. рендерит whole-world PNG 720×360 (Меркатор, 0.5°/пиксель) на каждый
-//    слой и час в data/world/{layer}_hour_{HH}.png;
-// 3. чекпоинт raw-данных в data/global-grid-raw.json — скрипт можно
-//    прерывать и докачивать в другой день (бюджет восстанавливается).
-//
-// Запуск: node scripts/precache-world.js
+// npm run precache — новый почасовой прогноз по глобальной сетке 5°×5°.
+// npm run precache -- --rerender — перерисовка последней полной сетки с диска.
 require('dotenv').config();
 
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const openMeteo = require('../services/openMeteo');
+const { closeQuotaStore } = require('../services/openMeteoQuotaStore');
+const { pacedFetch, estimateRequestCost, checkWarmupBudget } = require('../services/openMeteoLimits');
 const { encodeRgbaPng } = require('../services/pngEncoder');
 const { colorForValue } = require('../services/weatherPalette');
+const {
+    PRECACHED_LAYERS: LAYERS,
+    WORLD_DIR,
+    WORLD_GRID_STEP: GRID_STEP,
+    WORLD_GRID_COLUMNS: LON_COLS,
+    WORLD_GRID_ROWS: LAT_ROWS,
+    WORLD_HOURS: HOURS_COUNT,
+    worldImageFilename,
+    worldMetaPath
+} = require('../services/worldImages');
 const PALETTES = require('../my-app/src/lib/weatherPalettes.json');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const WORLD_DIR = path.join(DATA_DIR, 'world');
-const RAW_FILE = path.join(DATA_DIR, 'global-grid-raw.json');
+const RAW_FILE = path.join(path.dirname(WORLD_DIR), 'global-grid-raw.json');
+const CHECKPOINT_FILE = path.join(path.dirname(WORLD_DIR), 'global-grid-partial.json');
 
-const GRID_STEP = 5;
-const LON_COLS = 72; // -177.5 .. 177.5 — центры ячеек 5°×5°
-const LAT_ROWS = 36; // -87.5 .. 87.5
-const POINTS_PER_BATCH = 90; // ~180 единиц на запрос (2592 × 2 поля)
-const HOURS_COUNT = 25;
-const LAYERS = ['temperature', 'wind'];
+const POINTS_PER_BATCH = 90;
+const HOUR_MS = 60 * 60 * 1000;
 const HOURLY_FIELDS = { temperature: 'temperature_2m', wind: 'wind_speed_10m' };
 const IMAGE_WIDTH = 720;  // 0.5°/пиксель — как whole_world у Ventusky
 const IMAGE_HEIGHT = 360;
 const MERCATOR_MAX_LAT = 85.05;
 
-const latRows = Array.from({ length: LAT_ROWS }, (_, row) => -87.5 + row * GRID_STEP);
-const lonCols = Array.from({ length: LON_COLS }, (_, col) => -177.5 + col * GRID_STEP);
+const latRows = Array.from({ length: LAT_ROWS }, (_, row) => -90 + (row + 0.5) * GRID_STEP);
+const lonCols = Array.from({ length: LON_COLS }, (_, col) => -180 + (col + 0.5) * GRID_STEP);
 
 function gridPoints() {
     const points = [];
@@ -46,13 +46,57 @@ function gridPoints() {
     return points;
 }
 
+function readJson(file) {
+    try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+    }
+}
+
+function writeJson(file, data) {
+    const temporaryFile = `${file}.${randomUUID()}.tmp`;
+
+    try {
+        fs.writeFileSync(temporaryFile, JSON.stringify(data));
+        fs.renameSync(temporaryFile, file);
+    } finally {
+        fs.rmSync(temporaryFile, { force: true });
+    }
+}
+
+function sameHours(actual, expected) {
+    return Array.isArray(actual) && actual.length === expected.length
+        && expected.every((hour, index) => hour === actual[index]);
+}
+
+function isCompleteSeries(point, hours) {
+    return sameHours(point?.time, hours) && LAYERS.every((layer) => {
+        return Array.isArray(point[layer]) && point[layer].length === hours.length;
+    });
+}
+
+function formatForecastHour(timestamp) {
+    return new Date(timestamp).toISOString().slice(0, 16);
+}
+
 async function fetchGrid() {
     const points = gridPoints();
     const batchCount = Math.ceil(points.length / POINTS_PER_BATCH);
-    const raw = fs.existsSync(RAW_FILE)
-        ? JSON.parse(fs.readFileSync(RAW_FILE, 'utf8'))
-        : { batchesDone: 0, points: {} };
+    const start = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+    const hours = Array.from({ length: HOURS_COUNT }, (_, index) => formatForecastHour(start + index * HOUR_MS));
+    const checkpoint = readJson(CHECKPOINT_FILE);
+    const canResume = sameHours(checkpoint?.hours, hours)
+        && Number.isInteger(checkpoint.batchesDone)
+        && checkpoint.batchesDone > 0 && checkpoint.batchesDone < batchCount
+        && points.slice(0, checkpoint.batchesDone * POINTS_PER_BATCH)
+            .every((_, index) => isCompleteSeries(checkpoint.points?.[index], hours));
+    const raw = canResume ? checkpoint : { hours, batchesDone: 0, points: {} };
 
+    // У нас одна единица квоты на локацию. Не начинать, если остаток дня
+    // уже меньше числа точек, которые ещё предстоит скачать.
+    await checkWarmupBudget(points.length - raw.batchesDone * POINTS_PER_BATCH);
     console.log(`Сетка: ${points.length} точек, батчей: ${batchCount}, уже готово: ${raw.batchesDone}`);
 
     for (let batch = raw.batchesDone; batch < batchCount; batch += 1) {
@@ -61,9 +105,11 @@ async function fetchGrid() {
         url.searchParams.set('latitude', slice.map((p) => p.latitude).join(','));
         url.searchParams.set('longitude', slice.map((p) => p.longitude).join(','));
         url.searchParams.set('hourly', Object.values(HOURLY_FIELDS).join(','));
-        url.searchParams.set('forecast_hours', String(HOURS_COUNT));
+        url.searchParams.set('timezone', 'GMT');
+        url.searchParams.set('start_hour', hours[0]);
+        url.searchParams.set('end_hour', hours.at(-1));
 
-        const response = await openMeteo.pacedFetch(url, { maxWaitMs: 300000 });
+        const response = await pacedFetch(url, { maxWaitMs: 65_000, warmup: true });
 
         if (!response.ok) {
             throw new Error(`Open-Meteo ${response.status} — повторите скрипт позже (чекпоинт сохранён)`);
@@ -71,25 +117,32 @@ async function fetchGrid() {
 
         const entries = await response.json();
         const list = Array.isArray(entries) ? entries : [entries];
+        const batchPoints = list.map((entry) => ({
+            time: entry.hourly?.time,
+            temperature: entry.hourly?.temperature_2m,
+            wind: entry.hourly?.wind_speed_10m
+        }));
 
-        list.forEach((entry, index) => {
-            const pointIndex = batch * POINTS_PER_BATCH + index;
-            const hourly = entry.hourly || {};
+        if (batchPoints.length !== slice.length || !batchPoints.every((point) => isCompleteSeries(point, hours))) {
+            throw new Error('Open-Meteo вернул неполные данные или другой диапазон прогноза');
+        }
 
-            raw.points[pointIndex] = {
-                latitude: entry.latitude,
-                longitude: entry.longitude,
-                time: hourly.time || [],
-                temperature: hourly.temperature_2m || [],
-                wind: hourly.wind_speed_10m || []
-            };
+        batchPoints.forEach((point, index) => {
+            raw.points[batch * POINTS_PER_BATCH + index] = point;
         });
 
         raw.batchesDone = batch + 1;
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-        fs.writeFileSync(RAW_FILE, JSON.stringify(raw));
+        fs.mkdirSync(path.dirname(RAW_FILE), { recursive: true });
 
-        const unitsUsed = list.length * Object.keys(HOURLY_FIELDS).length;
+        if (raw.batchesDone === batchCount) {
+            raw.fetchedAt = new Date().toISOString();
+            writeJson(RAW_FILE, raw);
+            fs.rmSync(CHECKPOINT_FILE, { force: true });
+        } else {
+            writeJson(CHECKPOINT_FILE, raw);
+        }
+
+        const unitsUsed = response.headers.get('x-ratelimit-cost') ?? estimateRequestCost(url);
         console.log(`Батч ${raw.batchesDone}/${batchCount} готов (+${unitsUsed} единиц бюджета)`);
     }
 
@@ -118,8 +171,8 @@ function valueAtGridCell(raw, pointIndex, layer, hour) {
 
 // билинейная выборка по сетке с заворотом долготы через ±180°
 function interpolateCell(raw, lon, lat, layer, hour) {
-    const fx = ((lon + 180 + GRID_STEP / 2) / 360) * LON_COLS;
-    const fy = (lat + 87.5) / GRID_STEP;
+    const fx = (lon - lonCols[0]) / GRID_STEP;
+    const fy = (lat - latRows[0]) / GRID_STEP;
     const col = Math.floor(fx);
     const row = Math.floor(fy);
     const tx = fx - col;
@@ -176,43 +229,73 @@ function renderWorldImage(raw, layer, hour) {
 
 async function main() {
     const startedAt = Date.now();
-    const raw = await fetchGrid();
-    const firstPoint = raw.points[0];
+    const args = process.argv.slice(2);
 
-    if (!firstPoint?.time?.length) {
-        throw new Error('В raw-данных нет временных рядов');
+    if (args.length > 1 || (args.length === 1 && args[0] !== '--rerender')) {
+        throw new Error('Запуск: npm run precache [-- --rerender]');
     }
 
-    const hours = firstPoint.time.slice(0, HOURS_COUNT);
-    const hoursDone = hours.length;
+    const rerender = args.includes('--rerender');
+    const raw = rerender ? readJson(RAW_FILE) : await fetchGrid();
+    const hours = raw?.hours ?? raw?.points?.[0]?.time;
 
-    console.log(`Рендер: ${LAYERS.length} слоя × ${hoursDone} часов, ${IMAGE_WIDTH}×${IMAGE_HEIGHT}`);
+    if (!Array.isArray(hours) || hours.length !== HOURS_COUNT
+        || !gridPoints().every((_, index) => isCompleteSeries(raw.points?.[index], hours))) {
+        throw new Error('На диске нет полной глобальной сетки с единым диапазоном прогноза');
+    }
 
-    fs.mkdirSync(WORLD_DIR, { recursive: true });
+    const previousMeta = rerender ? readJson(worldMetaPath) : null;
+    const generatedAt = raw.fetchedAt
+        ?? (sameHours(previousMeta?.hours, hours) ? previousMeta.generatedAt : null)
+        ?? null;
+    const snapshotId = randomUUID();
+    const snapshotDir = path.join(WORLD_DIR, 'snapshots', snapshotId);
+    const stagingDir = path.join(WORLD_DIR, 'snapshots', `.${snapshotId}.tmp`);
 
-    for (const layer of LAYERS) {
-        for (let hour = 0; hour < hoursDone; hour += 1) {
-            const png = renderWorldImage(raw, layer, hour);
-            const filename = `${layer}_hour_${String(hour).padStart(2, '0')}.png`;
+    console.log(`Рендер: ${LAYERS.length} слоя × ${hours.length} часов, ${IMAGE_WIDTH}×${IMAGE_HEIGHT}`);
+    fs.mkdirSync(stagingDir, { recursive: true });
 
-            fs.writeFileSync(path.join(WORLD_DIR, filename), png);
-            console.log(`  ${filename}: ${png.length} байт`);
+    try {
+        for (const layer of LAYERS) {
+            for (let hour = 0; hour < hours.length; hour += 1) {
+                const png = renderWorldImage(raw, layer, hour);
+                const filename = worldImageFilename(layer, hour);
+
+                fs.writeFileSync(path.join(stagingDir, filename), png);
+                console.log(`  ${filename}: ${png.length} байт`);
+            }
         }
+
+        fs.renameSync(stagingDir, snapshotDir);
+        writeJson(worldMetaPath, {
+            snapshotId,
+            generatedAt,
+            layers: LAYERS,
+            hours,
+            image: { width: IMAGE_WIDTH, height: IMAGE_HEIGHT },
+            grid: { step: GRID_STEP, cols: LON_COLS, rows: LAT_ROWS },
+        });
+    } catch (error) {
+        const intendedSnapshotsDir = fs.realpathSync(path.join(WORLD_DIR, 'snapshots'));
+        const resolvedStage = path.resolve(stagingDir);
+
+        if (path.dirname(resolvedStage) === intendedSnapshotsDir) {
+            fs.rmSync(resolvedStage, { force: true, recursive: true });
+        }
+
+        throw error;
     }
 
-    fs.writeFileSync(path.join(WORLD_DIR, 'meta.json'), JSON.stringify({
-        generatedAt: new Date().toISOString(),
-        layers: LAYERS,
-        hours: hours,
-        image: { width: IMAGE_WIDTH, height: IMAGE_HEIGHT },
-        grid: { step: GRID_STEP, cols: LON_COLS, rows: LAT_ROWS },
-    }, null, 2));
-
-    console.log(`Готово за ${Math.round((Date.now() - startedAt) / 1000)} с. Файлы: ${WORLD_DIR}`);
+    console.log(`Готово за ${Math.round((Date.now() - startedAt) / 1000)} с. Файлы: ${snapshotDir}`);
 }
 
 main().catch((error) => {
-    console.error('ПРЕКЭШ УПАЛ:', error.message);
-    console.error('Чекпоинт сохранён — просто запусти скрипт ещё раз.');
-    process.exit(1);
-});
+    if (error.status === 429) {
+        const retryAt = new Date(error.retryAt).toISOString();
+        console.error(`Прогрев приостановлен: ${error.message} Можно повторить после ${retryAt}.`);
+        process.exitCode = 75;
+    } else {
+        console.error('Ошибка прогрева:', error.message);
+        process.exitCode = 1;
+    }
+}).finally(closeQuotaStore);

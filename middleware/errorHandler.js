@@ -24,7 +24,11 @@ function errorHandler(error, req, res, next) {
     }
 
     if (error.name === 'UpstreamError') {
-        console.error(`Upstream ${req.method} ${req.originalUrl}: ${error.status} — ${error.message}`);
+        console.error(`Upstream ${req.method} ${req.baseUrl}${req.path}: ${error.status} — ${error.message}`);
+
+        if (error.status === 429 && Number.isFinite(error.retryAt)) {
+            res.set('Retry-After', String(Math.max(1, Math.ceil((error.retryAt - Date.now()) / 1000))));
+        }
 
         return res.status(error.status || 502).json({
             error: {

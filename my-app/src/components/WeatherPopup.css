@@ -1,0 +1,376 @@
+.weather-popup-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #435b65;
+  cursor: pointer;
+}
+
+.weather-popup-close:hover {
+  background: #e8eded;
+}
+
+.weather-popup :is(button, a):focus-visible {
+  outline: 2px solid #14716e;
+  outline-offset: 2px;
+}
+
+.weather-popup {
+  --popup-ink: #172d3a;
+  --popup-muted: #526975;
+  --popup-accent: #186a68;
+  --popup-line: #d6e0e0;
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
+  color: var(--popup-ink);
+  font-family: var(--map-font, inherit);
+  font-size: 13px;
+  line-height: 1.4;
+  scrollbar-width: thin;
+}
+
+.weather-popup-head {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding-right: 28px;
+}
+
+.weather-popup :where(h3, h4, p) {
+  margin: 0;
+}
+
+.weather-popup-head h3 {
+  font-size: 20px;
+  font-weight: 680;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.weather-popup-location {
+  min-width: 0;
+}
+
+.weather-popup-location ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weather-popup-location li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.weather-popup-location li + li::before {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin-inline: 5px;
+  border-top: 1px solid var(--popup-muted);
+  border-right: 1px solid var(--popup-muted);
+  transform: rotate(45deg);
+  content: '';
+}
+
+.weather-popup-location h3 {
+  min-width: 0;
+  font: inherit;
+}
+
+.weather-popup-location button {
+  min-width: 0;
+  min-height: 32px;
+  padding: 2px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--popup-accent);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.weather-popup-location button[aria-current] {
+  color: var(--popup-ink);
+  font-size: 20px;
+  font-weight: 680;
+  line-height: 1.2;
+  text-decoration: none;
+}
+
+.weather-popup-location button:hover {
+  background: #e8eded;
+}
+
+.weather-popup-region {
+  color: var(--popup-muted);
+  font-size: 12px;
+}
+
+.weather-popup-coords {
+  color: var(--popup-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.weather-popup h4 {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.weather-popup-reading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid #d8e8e4;
+  border-radius: 8px;
+  color: #175b58;
+  background: #e8f2ef;
+}
+
+.weather-popup-reading strong {
+  display: block;
+  font-size: 22px;
+  font-weight: 690;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.weather-popup-reading-time {
+  display: grid;
+  padding-bottom: 1px;
+  text-align: right;
+  font-size: 11px;
+}
+
+.weather-popup-reading-time span {
+  font-weight: 650;
+}
+
+.weather-popup-note {
+  color: var(--popup-muted);
+  font-size: 12px;
+}
+
+.weather-popup-note.is-error {
+  color: #913f35;
+}
+
+.weather-popup-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.weather-popup-label span {
+  color: var(--popup-muted);
+  font-size: 11px;
+}
+
+.weather-popup-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 84px;
+  padding: 4px 0 7px;
+}
+
+.weather-popup-main > div {
+  min-width: 0;
+}
+
+.weather-popup-icon,
+.weather-popup-icon img {
+  display: block;
+  flex: none;
+}
+
+.weather-popup-temp {
+  display: block;
+  font-size: 37px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.weather-popup-desc {
+  display: grid;
+  gap: 1px;
+  margin-top: 4px;
+}
+
+.weather-popup-desc small {
+  color: var(--popup-muted);
+  font-size: 11px;
+}
+
+.weather-popup-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 9px;
+  margin: 0;
+}
+
+.weather-popup-stats div {
+  padding: 6px 0;
+  border-top: 1px solid var(--popup-line);
+}
+
+.weather-popup-stats dt {
+  color: var(--popup-muted);
+  font-size: 11px;
+}
+
+.weather-popup-stats dd {
+  margin: 1px 0 0;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.weather-popup-next {
+  padding-top: 10px;
+  border-top: 1px solid var(--popup-line);
+}
+
+.weather-popup-hourly {
+  display: grid;
+  grid-auto-columns: minmax(42px, 1fr);
+  grid-auto-flow: column;
+  gap: 1px;
+  overflow-x: auto;
+  margin: 7px 0 0;
+  padding: 0;
+  border-radius: 6px;
+  background: #edf1f0;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.hour-chip {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 1px;
+  padding: 5px 1px;
+  border-right: 1px solid #f7f8f5;
+}
+
+.hour-chip:last-child {
+  border: 0;
+}
+
+.hour-chip-time,
+.hour-chip-pop {
+  color: var(--popup-muted);
+  font-size: 10px;
+}
+
+.hour-chip-icon {
+  height: 32px;
+}
+
+.hour-chip-icon img {
+  display: block;
+}
+
+.hour-chip-temp {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.weather-popup-retry {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.weather-popup-retry button,
+.weather-popup-save,
+.weather-popup-remove {
+  justify-self: start;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+}
+
+.weather-popup-retry button,
+.weather-popup-save {
+  background: var(--popup-accent);
+  color: white;
+}
+
+.weather-popup-retry button:hover,
+.weather-popup-save:hover:enabled {
+  background: #155856;
+}
+
+.weather-popup-remove {
+  border-color: #e6d3ce;
+  background: transparent;
+  color: #913f35;
+}
+
+.weather-popup-remove:hover:enabled {
+  background: #f7e9e4;
+}
+
+.weather-popup button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.weather-popup-credit {
+  justify-self: end;
+  color: var(--popup-muted);
+  font-size: 10px;
+  text-underline-offset: 2px;
+}
+
+@media (max-height: 700px) {
+  .weather-popup {
+    gap: 9px;
+    max-height: min(81dvh, 550px);
+    padding: 12px;
+  }
+
+  .weather-popup-main {
+    min-height: 68px;
+  }
+
+  .weather-popup-icon img {
+    width: 64px;
+    height: 64px;
+  }
+
+  .weather-popup-stats div {
+    padding-block: 4px;
+  }
+}

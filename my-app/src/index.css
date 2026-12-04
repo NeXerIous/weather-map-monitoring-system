@@ -1,7 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap');
-
 :root {
-  font-family: 'DM Sans', 'Segoe UI', sans-serif;
+  font-family: system-ui, 'Segoe UI', sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -9,7 +7,7 @@
   font-optical-sizing: auto;
   font-weight: 400;
   color: #17262a;
-  background: #dbe9e7;
+  background: #f7f8f5;
 
 }
 
@@ -31,6 +29,15 @@ body {
   min-height: 100dvh;
 }
 
-button {
+button,
+input {
   font-family: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline: 2px solid #156e69;
+  outline-offset: 2px;
 }

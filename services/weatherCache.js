@@ -1,18 +1,19 @@
-const { Op } = require('sequelize');
-const { WeatherCache } = require('../models');
 const { PAYLOAD_VERSION } = require('./openMeteo');
+const mongoWeatherCache = require('./mongoWeatherCache');
 
-const CACHE_TTL_MS = Number(process.env.WEATHER_CACHE_TTL_MS) || 10 * 60 * 1000;
-const STALE_CLEANUP_MS = 60 * 60 * 1000;
-const CLEANUP_PROBABILITY = 0.05;
-const MEMORY_CACHE_MAX_ENTRIES = Number(process.env.WEATHER_MEMORY_CACHE_MAX_ENTRIES) || 20000;
+const CACHE_TTL_MS = readPositiveInteger(process.env.WEATHER_CACHE_TTL_MS, 10 * 60 * 1000);
+const MEMORY_CACHE_MAX_ENTRIES = readPositiveInteger(process.env.WEATHER_MEMORY_CACHE_MAX_ENTRIES, 20_000);
 
-// L1 — память процесса (мгновенно, сбрасывается при рестарте)
 const memoryCache = new Map();
 
-function remember(cacheKey, entry) {
-    memoryCache.delete(cacheKey);
-    memoryCache.set(cacheKey, entry);
+function readPositiveInteger(value, fallback) {
+    const number = Number(value);
+    return Number.isSafeInteger(number) && number > 0 ? number : fallback;
+}
+
+function remember(document) {
+    memoryCache.delete(document._id);
+    memoryCache.set(document._id, document);
 
     while (memoryCache.size > MEMORY_CACHE_MAX_ENTRIES) {
         const oldestKey = memoryCache.keys().next().value;
@@ -20,12 +21,16 @@ function remember(cacheKey, entry) {
     }
 }
 
-function isFresh(fetchedAtMs) {
-    return Date.now() - fetchedAtMs < CACHE_TTL_MS;
+function isUsable(document) {
+    return document?.payload?.v === PAYLOAD_VERSION && document.expiresAt > new Date();
 }
 
-function isCurrentPayload(payload) {
-    return payload && payload.v === PAYLOAD_VERSION;
+function toCachedForecast(document) {
+    return {
+        ...document.payload,
+        cached: true,
+        fetchedAt: document.fetchedAt.toISOString()
+    };
 }
 
 async function get(cacheKey) {
@@ -35,58 +40,29 @@ async function get(cacheKey) {
 }
 
 async function getMany(cacheKeys) {
-    const uniqueKeys = [...new Set(cacheKeys)];
     const entries = new Map();
     const missingKeys = [];
 
-    for (const cacheKey of uniqueKeys) {
-        const localEntry = memoryCache.get(cacheKey);
+    for (const cacheKey of new Set(cacheKeys)) {
+        const document = memoryCache.get(cacheKey);
 
-        if (localEntry && isCurrentPayload(localEntry.payload) && isFresh(localEntry.fetchedAtMs)) {
-            remember(cacheKey, localEntry);
-            entries.set(cacheKey, {
-                ...localEntry.payload,
-                cached: true,
-                fetchedAt: new Date(localEntry.fetchedAtMs).toISOString()
-            });
+        if (isUsable(document)) {
+            remember(document);
+            entries.set(cacheKey, toCachedForecast(document));
             continue;
         }
 
-        if (localEntry) {
-            memoryCache.delete(cacheKey);
-        }
-
+        memoryCache.delete(cacheKey);
         missingKeys.push(cacheKey);
     }
 
-    if (missingKeys.length === 0) {
-        return entries;
-    }
+    if (missingKeys.length === 0) return entries;
 
-    const rows = await WeatherCache.findAll({
-        where: {
-            cacheKey: {
-                [Op.in]: missingKeys
-            }
-        }
-    });
+    for (const document of await mongoWeatherCache.readForecasts(missingKeys, PAYLOAD_VERSION)) {
+        if (!isUsable(document)) continue;
 
-    for (const row of rows) {
-        const fetchedAtMs = row.fetchedAt.getTime();
-
-        if (!isFresh(fetchedAtMs) || !isCurrentPayload(row.payload)) {
-            continue;
-        }
-
-        remember(row.cacheKey, {
-            payload: row.payload,
-            fetchedAtMs
-        });
-        entries.set(row.cacheKey, {
-            ...row.payload,
-            cached: true,
-            fetchedAt: row.fetchedAt.toISOString()
-        });
+        remember(document);
+        entries.set(document._id, toCachedForecast(document));
     }
 
     return entries;
@@ -97,39 +73,20 @@ async function set(cacheKey, payload) {
 }
 
 async function setMany(entries) {
-    if (entries.length === 0) {
-        return;
-    }
+    if (entries.length === 0) return;
 
     const fetchedAt = new Date();
+    const expiresAt = new Date(fetchedAt.getTime() + CACHE_TTL_MS);
+    const documents = entries.map(({ cacheKey, payload }) => ({
+        _id: cacheKey,
+        payload,
+        fetchedAt,
+        expiresAt
+    }));
 
-    const rows = entries.map(({ cacheKey, payload }) => {
-        remember(cacheKey, {
-            payload,
-            fetchedAtMs: fetchedAt.getTime()
-        });
+    for (const document of documents) remember(document);
 
-        return {
-            cacheKey,
-            payload,
-            fetchedAt
-        };
-    });
-
-    await WeatherCache.bulkCreate(rows, {
-        updateOnDuplicate: ['payload', 'fetchedAt']
-    });
-
-    // Оппортунистическая чистка протухшего кэша (примерно в 5% записей)
-    if (Math.random() < CLEANUP_PROBABILITY) {
-        await WeatherCache.destroy({
-            where: {
-                fetchedAt: {
-                    [Op.lt]: new Date(fetchedAt.getTime() - STALE_CLEANUP_MS)
-                }
-            }
-        });
-    }
+    await mongoWeatherCache.writeForecasts(documents);
 }
 
 module.exports = {
