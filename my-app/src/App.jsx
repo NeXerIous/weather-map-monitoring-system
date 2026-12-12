@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Map, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -7,6 +7,9 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './App.css'
 import { API_BASE_URL } from './api/client.js'
 import { fetchIconTemperature, fetchPointForecast, iconForecastQuery } from './api/weather.js'
+import AccountPanel from './components/AccountPanel.jsx'
+import AlertsPanel from './components/AlertsPanel.jsx'
+import AlertToast from './components/AlertToast.jsx'
 import CityList from './components/CityList.jsx'
 import LayerSwitcher from './components/LayerSwitcher.jsx'
 import MapPanelHeader from './components/MapPanelHeader.jsx'
@@ -16,6 +19,8 @@ import RateBadge from './components/RateBadge.jsx'
 import WeatherPopup from './components/WeatherPopup.jsx'
 import useBrowserLocation from './hooks/useBrowserLocation.js'
 import { useCities } from './hooks/useCities.js'
+import { useAlerts } from './hooks/useAlerts.js'
+import { useSession } from './hooks/useSession.js'
 import { useForecastMetadata } from './hooks/useForecastMetadata.js'
 import { defaultFrameIndex, forecastTimestamp } from './lib/forecastTime.js'
 import { DEFAULT_WEATHER_LAYER } from './lib/weatherLayers.js'
@@ -75,6 +80,10 @@ function App() {
   const pendingCitiesRef = useRef(EMPTY_GEOJSON)
   const forecastPanelRef = useRef(null)
   const activeForecastRef = useRef(null)
+  const accountActions = useRef(null)
+  const accountReturnPanel = useRef(null)
+  const accountButtonRef = useRef(null)
+  const alertsButtonRef = useRef(null)
   const placesButtonRef = useRef(null)
   const locationButtonRef = useRef(null)
   const locationReturnPanel = useRef(null)
@@ -93,7 +102,7 @@ function App() {
   const [choosingLocation, setChoosingLocation] = useState(false)
   const [sidePanel, setSidePanel] = useState(null)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [homeTarget, setHomeTarget] = useState(null)
+  const [savedHome, setHomeTarget] = useState(null)
   const [weatherParam, setWeatherParam] = useState(initialView.weatherLayer)
   const [selectedWorldTime, setSelectedWorldTime] = useState(null)
   const [selectedIconTime, setSelectedIconTime] = useState(null)
@@ -117,6 +126,15 @@ function App() {
   })
   const { data: worldMeta } = useForecastMetadata('/forecast/world/meta.json')
   const { ready: iconMetaReady, data: iconMeta } = useForecastMetadata('/forecast/icon-eu/meta.json')
+  const { token, user, restoring, signIn, signOut, setAlertSoundEnabled } = useSession()
+  const alertsVisible = !searchOpen && Boolean(user) && sidePanel === 'alerts'
+  const onAlertSoundChanged = useCallback((enabled) => setAlertSoundEnabled(token, enabled), [setAlertSoundEnabled, token])
+  const inbox = useAlerts(token, {
+    open: alertsVisible,
+    soundEnabled: Boolean(user?.alertSoundEnabled),
+    onSoundChanged: onAlertSoundChanged,
+  })
+  const homeTarget = token && savedHome?.token === token ? savedHome : null
 
   const worldTimes = worldMeta?.hours ?? EMPTY_TIMES
   const iconTimes = iconMeta?.frames?.map(({ validTime }) => validTime) ?? EMPTY_TIMES
@@ -149,13 +167,38 @@ function App() {
     citiesSourceRef.current?.setData(geojson)
   }, [])
 
-  const { cities, status, error, reload, save, remove } = useCities(applyCitiesGeojson)
+  const { cities, status, error, reload, save, remove, setAlertsEnabled } = useCities(token, applyCitiesGeojson)
 
   const removeSavedCity = useCallback(async (id, requestingForecast) => {
     await remove(id)
+    if (accountActions.current?.token !== token) return
     const forecast = activeForecastRef.current
     if (forecast?.savedCityId === id) forecast.close(forecast === requestingForecast)
-  }, [remove])
+  }, [remove, token])
+
+  const openAccount = useCallback((fromPanel) => {
+    cancelLocation()
+    choosingLocationRef.current = false
+    setChoosingLocation(false)
+    setSearchOpen(false)
+    accountReturnPanel.current = fromPanel
+    setSidePanel('account')
+  }, [cancelLocation])
+
+  const closeAccount = useCallback(() => {
+    const previous = accountReturnPanel.current
+    setSidePanel(previous === 'forecast' && !activeForecastRef.current ? null : previous)
+    accountButtonRef.current?.focus()
+  }, [])
+
+  useLayoutEffect(() => {
+    accountActions.current = { token, save, removeSavedCity, setAlertsEnabled }
+    const forecast = activeForecastRef.current
+    // Карточка прогноза отрисовывается отдельным React root.
+    queueMicrotask(() => {
+      if (activeForecastRef.current === forecast) forecast?.refreshAccount()
+    })
+  }, [token, save, removeSavedCity, setAlertsEnabled])
 
   useEffect(() => {
     const map = mapInstance.current
@@ -207,10 +250,16 @@ function App() {
 
   // Сохранённый город можно удалить, город с карты или из поиска — сохранить.
   // У произвольной точки карты нет данных города для сохранения.
-  const openWeatherPopup = useCallback((feature, mode, place = null, openedFromPlaces = false) => {
+  const openWeatherPopup = useCallback((selectedFeature, mode, place = null, returnPanel = null) => {
     const map = mapInstance.current
     const panel = forecastPanelRef.current
     if (!map || !panel) return
+
+    // У маркера MapLibre geometry доступна через геттер и теряется при копировании через spread.
+    const feature = mode === 'saved'
+      ? pendingCitiesRef.current.features.find((city) => city.properties.id === selectedFeature.properties.id)
+      : selectedFeature
+    if (!feature) return
 
     cancelLocation()
     activeForecastRef.current?.close()
@@ -218,6 +267,7 @@ function App() {
 
     if (mode === 'saved') {
       setHomeTarget({
+        token: accountActions.current?.token,
         name: feature.properties.name,
         center: feature.geometry.coordinates,
       })
@@ -237,11 +287,13 @@ function App() {
     let currentWeather = null
     let activeFeature = feature
     let activeMode = mode
+    let ownerToken = accountActions.current?.token
     let locationScope = 'place'
     let country = null
     let weatherLoading = true
     let weatherError = null
     let savePending = false
+    let alertsPending = false
     let saveErrorMessage = null
     let mapReading = null
     let mapReadingPending = false
@@ -250,7 +302,7 @@ function App() {
     let readingRequest
     let weatherRequest
 
-    function close(returnToPlaces = false) {
+    function close(returnToPanel = false) {
       if (closed) return
       closed = true
       readingRequest?.abort()
@@ -259,15 +311,14 @@ function App() {
       container.remove()
       marker.remove()
       activeForecastRef.current = null
-      const nextPanel = returnToPlaces && openedFromPlaces ? 'places' : null
+      const nextPanel = returnToPanel ? returnPanel : null
       setSidePanel((panel) => panel === 'forecast' ? nextPanel : panel)
     }
 
     function dismiss() {
       close(true)
-      if (openedFromPlaces) {
-        placesButtonRef.current?.focus()
-      }
+      if (returnPanel === 'places') placesButtonRef.current?.focus()
+      if (returnPanel === 'alerts') alertsButtonRef.current?.focus()
     }
 
     const renderPopup = () => {
@@ -290,25 +341,29 @@ function App() {
           onRetry={loadPointForecast}
           onClose={dismiss}
           onRemove={activeMode === 'saved' ? startRemove : undefined}
-          onSave={activeMode === 'preview' ? startSave : undefined}
+          onSave={activeMode === 'preview' && accountActions.current?.token ? startSave : undefined}
+          onSignIn={activeMode === 'preview' && !accountActions.current?.token ? () => openAccount('forecast') : undefined}
+          onToggleAlerts={activeMode === 'saved' ? changeAlertSubscription : undefined}
+          alertsPending={alertsPending}
         />
       )
     }
 
     async function startSave() {
-      if (savePending || !place) return
+      const actions = accountActions.current
+      if (savePending || !place || !actions?.token) return
 
       savePending = true
       saveErrorMessage = null
       renderPopup()
 
       try {
-        const createdCity = await save({
+        const createdCity = await actions.save({
           ...place,
           country: place.country ?? country?.name,
           countryCode: place.countryCode ?? country?.code,
         })
-        if (closed) return
+        if (closed || actions.token !== accountActions.current.token) return
 
         activeFeature = {
           ...feature,
@@ -317,10 +372,12 @@ function App() {
             id: createdCity.id,
             country: createdCity.country,
             countryCode: createdCity.countryCode,
+            alertsEnabled: createdCity.alertsEnabled,
           },
         }
         activeMode = 'saved'
-        setHomeTarget({ name: place.name, center: feature.geometry.coordinates })
+        ownerToken = actions.token
+        setHomeTarget({ token: ownerToken, name: place.name, center: feature.geometry.coordinates })
       } catch (saveError) {
         saveErrorMessage = saveError.message
       } finally {
@@ -330,18 +387,34 @@ function App() {
     }
 
     async function startRemove() {
-      if (savePending) return
+      if (savePending || alertsPending) return
 
       savePending = true
       saveErrorMessage = null
       renderPopup()
 
       try {
-        await removeSavedCity(activeFeature.properties.id, activeForecastRef.current)
+        await accountActions.current.removeSavedCity(activeFeature.properties.id, activeForecastRef.current)
       } catch (removeError) {
         saveErrorMessage = removeError.message
       } finally {
         savePending = false
+        renderPopup()
+      }
+    }
+
+    async function changeAlertSubscription(enabled) {
+      if (alertsPending || savePending) return
+      alertsPending = true
+      saveErrorMessage = null
+      renderPopup()
+      try {
+        const alertsEnabled = await accountActions.current.setAlertsEnabled(activeFeature.properties.id, enabled)
+        activeFeature = { ...activeFeature, properties: { ...activeFeature.properties, alertsEnabled } }
+      } catch (subscriptionError) {
+        saveErrorMessage = subscriptionError.message
+      } finally {
+        alertsPending = false
         renderPopup()
       }
     }
@@ -411,6 +484,10 @@ function App() {
       close,
       dismiss,
       refreshMapTemperature,
+      refreshAccount() {
+        if (activeMode === 'saved' && ownerToken !== accountActions.current.token) close()
+        else renderPopup()
+      },
       get savedCityId() {
         return activeMode === 'saved' ? activeFeature.properties.id : undefined
       },
@@ -428,7 +505,7 @@ function App() {
         // Если файл границ не загрузился, остаются переходы к миру и месту.
       })
     loadPointForecast()
-  }, [cancelLocation, useIcon, iconValidTime, iconRunTime, removeSavedCity, save])
+  }, [cancelLocation, useIcon, iconValidTime, iconRunTime, openAccount])
 
   // Свежие версии колбэков для обработчиков карты (эффект карты стабилен)
   useEffect(() => {
@@ -668,8 +745,37 @@ function App() {
       center: feature.geometry.coordinates,
       zoom: Math.max(map.getZoom(), 9),
     })
-    openWeatherPopupRef.current?.(feature, 'saved', null, true)
+    openWeatherPopupRef.current?.(feature, 'saved', null, 'places')
   }, [])
+
+  function getAlertCity(alert) {
+    const savedCity = pendingCitiesRef.current.features.find((city) => city.properties.id === alert.cityId)
+    if (savedCity) return { feature: savedCity, mode: 'saved' }
+    if (!Number.isFinite(alert.longitude) || !Number.isFinite(alert.latitude)) return null
+
+    return {
+      feature: {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [alert.longitude, alert.latitude] },
+        properties: { name: alert.cityName, countryCode: alert.countryCode },
+      },
+      mode: 'live',
+    }
+  }
+
+  function canShowAlertCity(alert) {
+    return mapReady && Boolean(getAlertCity(alert))
+  }
+
+  function showAlertCity(alert) {
+    const city = getAlertCity(alert)
+    const map = mapInstance.current
+    if (!mapReady || !map || !city) return
+
+    inbox.clearNotice()
+    map.flyTo({ center: city.feature.geometry.coordinates, zoom: Math.max(map.getZoom(), 9) })
+    openWeatherPopupRef.current?.(city.feature, city.mode, null, 'alerts')
+  }
 
   // Выбор города из поиска: перелёт + превью-попап с кнопкой сохранения
   const handlePlaceSelect = useCallback((place) => {
@@ -725,6 +831,7 @@ function App() {
 
   const closePlaces = useCallback(() => restoreForecast(placesButtonRef), [restoreForecast])
   const closeDiagnostics = useCallback(() => restoreForecast(diagnosticsButtonRef), [restoreForecast])
+  const closeAlerts = useCallback(() => restoreForecast(alertsButtonRef), [restoreForecast])
 
   const returnFromLocation = useCallback(() => {
     const previousPanel = locationReturnPanel.current
@@ -753,6 +860,28 @@ function App() {
     cancelLocationChoice()
     setSearchOpen(false)
     setSidePanel('places')
+    placesButtonRef.current?.focus()
+  }
+
+  function toggleAccount() {
+    if (sidePanel === 'account') closeAccount()
+    else openAccount(sidePanel)
+  }
+
+  async function signInAndReturn(credentials) {
+    await signIn(credentials)
+    const previous = accountReturnPanel.current
+    const nextPanel = previous === 'forecast' && !activeForecastRef.current ? null : previous
+    setSidePanel((panel) => panel === 'account' ? nextPanel : panel)
+  }
+
+  function openAlerts() {
+    cancelLocation()
+    cancelLocationChoice()
+    setSearchOpen(false)
+    inbox.clearNotice()
+    setSidePanel('alerts')
+    alertsButtonRef.current?.focus()
   }
 
   function toggleLocation() {
@@ -799,6 +928,8 @@ function App() {
       if (event.key !== 'Escape' || event.defaultPrevented || searchOpen) return
 
       if (sidePanel === 'places') closePlaces()
+      else if (sidePanel === 'account') closeAccount()
+      else if (sidePanel === 'alerts') closeAlerts()
       else if (sidePanel === 'location') closeLocation()
       else if (sidePanel === 'diagnostics') closeDiagnostics()
       else if (sidePanel === 'forecast') activeForecastRef.current?.dismiss()
@@ -807,12 +938,13 @@ function App() {
 
     document.addEventListener('keydown', dismissOverlay)
     return () => document.removeEventListener('keydown', dismissOverlay)
-  }, [choosingLocation, closeDiagnostics, closeLocation, closeLocationChoice, closePlaces, searchOpen, sidePanel])
+  }, [choosingLocation, closeAccount, closeAlerts, closeDiagnostics, closeLocation, closeLocationChoice, closePlaces, searchOpen, sidePanel])
 
   const placesVisible = !searchOpen && sidePanel === 'places'
   const forecastVisible = !searchOpen && sidePanel === 'forecast'
   const locationVisible = !searchOpen && sidePanel === 'location'
   const diagnosticsVisible = !searchOpen && sidePanel === 'diagnostics'
+  const accountVisible = !searchOpen && sidePanel === 'account'
   const timeline = useIcon
     ? { times: iconTimes, index: iconHour, selectTime: setSelectedIconTime }
     : { times: useWorld ? worldTimes : EMPTY_TIMES, index: worldHour, selectTime: setSelectedWorldTime }
@@ -833,6 +965,14 @@ function App() {
         locationOpen={locationVisible}
         locationButtonRef={locationButtonRef}
         onToggleLocation={toggleLocation}
+        accountOpen={accountVisible}
+        accountButtonRef={accountButtonRef}
+        onToggleAccount={toggleAccount}
+        signedIn={Boolean(user)}
+        alertsOpen={alertsVisible}
+        alertsButtonRef={alertsButtonRef}
+        unreadAlerts={inbox.unread}
+        onToggleAlerts={alertsVisible ? closeAlerts : openAlerts}
       />
 
       {!mapReady && !sidePanel && !searchOpen && (
@@ -904,15 +1044,44 @@ function App() {
         <aside className="map-side-panel" id="saved-places" aria-label="Сохранённые города" hidden={!placesVisible}>
           <CityList
             cities={cities}
-            status={status}
+            status={restoring ? 'loading' : status}
             error={error}
             onSelect={handleCitySelect}
             onRemove={removeSavedCity}
             onReload={reload}
             onClose={closePlaces}
+            onSignIn={() => openAccount('places')}
           />
         </aside>
+        <aside className="map-side-panel" id="account-panel" aria-label="Аккаунт" hidden={!accountVisible}>
+          <AccountPanel
+            user={user}
+            restoring={restoring}
+            cities={cities}
+            citiesStatus={status}
+            inbox={inbox}
+            onOpenPlaces={mapReady ? togglePlaces : undefined}
+            onOpenAlerts={openAlerts}
+            onSignIn={signInAndReturn}
+            onSignOut={signOut}
+            onClose={closeAccount}
+          />
+        </aside>
+        {user && (
+          <aside className="map-side-panel" id="alerts-panel" aria-label="Погодные алерты" hidden={!alertsVisible}>
+            <AlertsPanel inbox={inbox} onClose={closeAlerts} canShowCity={canShowAlertCity} onShowCity={showAlertCity} />
+          </aside>
+        )}
         <aside className="map-side-panel" ref={forecastPanelRef} aria-label="Прогноз выбранного места" hidden={!forecastVisible} />
+        {!alertsVisible && !searchOpen && !choosingLocation && (
+          <AlertToast
+            alert={inbox.notice}
+            fading={inbox.noticeFading}
+            onOpen={openAlerts}
+            onClose={inbox.clearNotice}
+            onHoldChange={inbox.setNoticeHold}
+          />
+        )}
         <section className="forecast-dock" aria-label="Слои и время прогноза">
           <LayerSwitcher active={weatherParam} onChange={setWeatherParam} />
           <TimeSlider

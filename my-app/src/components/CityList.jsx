@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import MapPanelHeader from './MapPanelHeader.jsx'
 
-export default function CityList({ cities, status, error, onSelect, onRemove, onReload, onClose }) {
+export default function CityList({ cities, status, error, onSelect, onRemove, onReload, onClose, onSignIn }) {
   const [removingId, setRemovingId] = useState(null)
   const [removalError, setRemovalError] = useState(null)
   const closeButton = useRef(null)
@@ -38,6 +38,12 @@ export default function CityList({ cities, status, error, onSelect, onRemove, on
       </MapPanelHeader>
 
       {status === 'loading' && <p className="city-panel-note" role="status">Загружаем города…</p>}
+      {status === 'guest' && (
+        <div className="city-panel-note">
+          <p>Войдите, чтобы сохранять города в своём аккаунте.</p>
+          <button type="button" className="account-button" onClick={onSignIn}>Войти</button>
+        </div>
+      )}
 
       {status === 'error' && (
         <div className="city-panel-note is-error">
@@ -71,6 +77,7 @@ export default function CityList({ cities, status, error, onSelect, onRemove, on
                   <span className="city-item-copy">
                     <strong>{city.properties.name}</strong>
                     {region && <small>{region}</small>}
+                    {city.properties.alertsEnabled && <small>Алерты включены</small>}
                   </span>
                 </button>
                 <button

@@ -1,5 +1,14 @@
 const jwt = require('jsonwebtoken');
 
+function verifyToken(token) {
+    const user = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    if (!Number.isSafeInteger(user.id) || user.id <= 0 || !Number.isSafeInteger(user.exp)) {
+        throw new Error('В токене нет данных пользователя или срока действия');
+    }
+
+    return user;
+}
+
 function authenticateToken(req, res, next) {
     const authorizationHeader = req.headers.authorization;
 
@@ -11,19 +20,18 @@ function authenticateToken(req, res, next) {
         });
     }
 
-    const token = authorizationHeader.slice(7);
-
     try {
-        const decodedToken = jwt.verify(token, process.env.JWT_SECRET);
-        req.user = decodedToken;
-        next();
+        req.user = verifyToken(authorizationHeader.slice(7));
     } catch (error) {
-        res.status(401).json({
+        return res.status(401).json({
             error: {
                 message: 'Токен недействителен или срок его действия истёк'
             }
         });
     }
+
+    next();
 }
 
 module.exports = authenticateToken;
+module.exports.verifyToken = verifyToken;

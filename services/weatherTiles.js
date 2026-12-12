@@ -223,7 +223,7 @@ async function getWeatherTile(layer, zoom, x, y) {
             const stale = getStaleTile(cacheKey);
 
             if (stale) {
-                console.error(`Тайл ${cacheKey}: апстрим сбоил, отдаю устаревшую версию —`, tileError.message);
+                console.error(`Тайл ${cacheKey}: апстрим сбоил, отдаю устаревшую версию -`, tileError.message);
                 return stale;
             }
 

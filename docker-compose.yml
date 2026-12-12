@@ -1,0 +1,64 @@
+name: weather-coursework
+
+services:
+  backend:
+    build: .
+    environment:
+      PORT: 3000
+      DATABASE_URL: "postgresql://weather:${DOCKER_POSTGRES_PASSWORD:-weather_local}@postgres:5432/weather_monitoring"
+      MONGODB_URL: mongodb://mongo:27017/weather_monitoring
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}"
+      GMAIL_USER: "${GMAIL_USER:-}"
+      GMAIL_APP_PASSWORD: "${GMAIL_APP_PASSWORD:-}"
+      ALERT_CHECKS_ENABLED: "${ALERT_CHECKS_ENABLED:-true}"
+      DEMO_ALERT_SECRET: "${DEMO_ALERT_SECRET:-}"
+    volumes:
+      - "${WEATHER_DATA_DIR:-./data}:/app/data:ro"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build: ./my-app
+    ports:
+      - "127.0.0.1:${DOCKER_FRONTEND_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: weather
+      POSTGRES_PASSWORD: "${DOCKER_POSTGRES_PASSWORD:-weather_local}"
+      POSTGRES_DB: weather_monitoring
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "weather", "-d", "weather_monitoring"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
+  mongo-data:

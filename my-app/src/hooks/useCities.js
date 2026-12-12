@@ -1,83 +1,97 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { getCitiesGeoJSON, saveCity, deleteCity } from '../api/weather.js'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { getCitiesGeoJSON, saveCity, deleteCity, updateCityAlerts } from '../api/weather.js'
 
-// Данные городов живут вне React-ререндеров: карта обновляется через
-// onDataChange(geojson) -> map.getSource('cities').setData(...),
-// а в состоянии хранится только то, что нужно панелям.
-export function useCities(onDataChange) {
-  const [cities, setCities] = useState([])
-  const [status, setStatus] = useState('loading')
-  const [error, setError] = useState(null)
-  const onChangedRef = useRef(onDataChange)
-  const currentFeatures = useRef([])
+const EMPTY_CITIES = []
+
+export function useCities(token, onDataChange) {
+  const [list, setList] = useState(null)
+  const activeToken = useRef(token)
+  const currentFeatures = useRef(EMPTY_CITIES)
   const loadVersion = useRef(0)
 
-  useEffect(() => {
-    onChangedRef.current = onDataChange
-  })
+  useLayoutEffect(() => {
+    activeToken.current = token
+    currentFeatures.current = EMPTY_CITIES
+    onDataChange({ type: 'FeatureCollection', features: EMPTY_CITIES })
+  }, [token, onDataChange])
 
-  const apply = useCallback((geojson) => {
-    currentFeatures.current = geojson.features
-    setCities(geojson.features)
-    onChangedRef.current?.(geojson)
-    setError(null)
-    setStatus('ready')
-  }, [])
+  const apply = useCallback((features) => {
+    if (activeToken.current !== token) return
 
-  const load = useCallback((signal) => {
+    currentFeatures.current = features
+    onDataChange({ type: 'FeatureCollection', features })
+    setList({ token, cities: features, status: 'ready', error: null })
+  }, [token, onDataChange])
+
+  const load = useCallback(async (signal) => {
+    if (!token || activeToken.current !== token) return
+
     const version = ++loadVersion.current
-
-    return getCitiesGeoJSON(signal).then(
-      (geojson) => {
-        if (!signal?.aborted && version === loadVersion.current) apply(geojson)
-      },
-      (loadError) => {
-        if (signal?.aborted || version !== loadVersion.current) return
-        setError(loadError.message)
-        setStatus('error')
-      },
-    )
-  }, [apply])
+    try {
+      const { features } = await getCitiesGeoJSON(token, signal)
+      if (!signal?.aborted && version === loadVersion.current) apply(features)
+    } catch (error) {
+      if (signal?.aborted || version !== loadVersion.current || activeToken.current !== token) return
+      setList({ token, cities: currentFeatures.current, status: 'error', error: error.message })
+    }
+  }, [token, apply])
 
   useEffect(() => {
-    const request = new AbortController()
-    load(request.signal)
-    return () => request.abort()
+    const controller = new AbortController()
+    load(controller.signal)
+    return () => controller.abort()
   }, [load])
 
   const save = useCallback(async (place) => {
-    const createdCity = await saveCity(place)
+    const city = await saveCity(token, place)
+    if (activeToken.current !== token) return city
 
-    const { id, name, admin1, country, countryCode, longitude, latitude } = createdCity
+    const { id, name, admin1, country, countryCode, longitude, latitude, alertsEnabled } = city
     const feature = {
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [longitude, latitude] },
-      properties: { id, name, admin1, country, countryCode },
+      properties: { id, name, admin1, country, countryCode, alertsEnabled },
     }
-    const features = [...currentFeatures.current.filter((city) => city.properties.id !== id), feature]
+    const features = [...currentFeatures.current.filter((entry) => entry.properties.id !== id), feature]
     features.sort((first, second) => first.properties.name.localeCompare(second.properties.name))
-    apply({ type: 'FeatureCollection', features })
+    apply(features)
     load()
-    return createdCity
-  }, [apply, load])
+    return city
+  }, [token, apply, load])
 
   const remove = useCallback(async (id) => {
     try {
-      await deleteCity(id)
-    } catch (deleteError) {
-      if (deleteError.status !== 404) throw deleteError
+      await deleteCity(token, id)
+    } catch (error) {
+      if (error.status !== 404) throw error
     }
+    if (activeToken.current !== token) return
 
-    const features = currentFeatures.current.filter((city) => city.properties.id !== id)
-    apply({ type: 'FeatureCollection', features })
+    apply(currentFeatures.current.filter((city) => city.properties.id !== id))
     load()
-  }, [apply, load])
+  }, [token, apply, load])
+
+  const setAlertsEnabled = useCallback(async (id, enabled) => {
+    const { alertsEnabled } = await updateCityAlerts(token, id, enabled)
+    if (activeToken.current !== token) return alertsEnabled
+
+    apply(currentFeatures.current.map((city) => {
+      if (city.properties.id !== id) return city
+      return { ...city, properties: { ...city.properties, alertsEnabled } }
+    }))
+    load()
+    return alertsEnabled
+  }, [token, apply, load])
 
   const reload = useCallback(() => {
-    setError(null)
-    setStatus('loading')
+    if (!token) return
+    setList({ token, cities: currentFeatures.current, status: 'loading', error: null })
     return load()
-  }, [load])
+  }, [token, load])
 
-  return { cities, status, error, reload, save, remove }
+  const visibleList = token && list?.token === token
+    ? list
+    : { cities: EMPTY_CITIES, status: token ? 'loading' : 'guest', error: null }
+
+  return { ...visibleList, reload, save, remove, setAlertsEnabled }
 }

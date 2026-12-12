@@ -7,6 +7,8 @@ const profileRoutes = require('./routes/profileRoutes');
 const cityRoutes = require('./routes/cityRoutes');
 const forecastRoutes = require('./routes/forecastRoutes');
 const geocodingRoutes = require('./routes/geocodingRoutes');
+const alertRoutes = require('./routes/alertRoutes');
+const demoAlertRoute = require('./routes/demoAlertRoute');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
@@ -23,6 +25,9 @@ app.use('/profile', profileRoutes);
 app.use('/cities', cityRoutes);
 app.use('/forecast', forecastRoutes);
 app.use('/geocoding', geocodingRoutes);
+app.use('/alerts', alertRoutes);
+app.get('/health', (req, res) => res.json({ status: 'ok' }));
+app.post('/internal/alerts/demo', demoAlertRoute);
 app.use(notFoundHandler);
 app.use(errorHandler);
 

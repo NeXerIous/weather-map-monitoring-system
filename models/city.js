@@ -7,8 +7,7 @@ module.exports = (sequelize, DataTypes) => {
         },
         externalId: {
             type: DataTypes.STRING,
-            allowNull: false,
-            unique: true
+            allowNull: false
         },
         name: {
             type: DataTypes.STRING,
@@ -48,10 +47,20 @@ module.exports = (sequelize, DataTypes) => {
         userId: {
             type: DataTypes.INTEGER,
             allowNull: true
+        },
+        alertsEnabled: {
+            type: DataTypes.BOOLEAN,
+            allowNull: false,
+            defaultValue: false
         }
     }, {
         tableName: 'cities',
         timestamps: true,
-        updatedAt: false
+        updatedAt: false,
+        indexes: [{
+            name: 'cities_user_external_id_unique',
+            unique: true,
+            fields: ['userId', 'externalId']
+        }]
     });
 };

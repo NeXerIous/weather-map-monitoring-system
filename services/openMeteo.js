@@ -161,6 +161,26 @@ async function fetchLayerValuesForPoints(layer, points) {
     }));
 }
 
+async function fetchAlertForecasts(points) {
+    if (points.length === 0) return [];
+
+    const url = new URL(FORECAST_BASE_URL);
+    url.searchParams.set('latitude', points.map((point) => point.latitude).join(','));
+    url.searchParams.set('longitude', points.map((point) => point.longitude).join(','));
+    url.searchParams.set('hourly', 'rain,showers,wind_gusts_10m');
+    url.searchParams.set('forecast_hours', '25');
+    url.searchParams.set('timezone', 'auto');
+    url.searchParams.set('timeformat', 'unixtime');
+    url.searchParams.set('wind_speed_unit', 'kmh');
+
+    const data = await requestForecastData(url, 'прогноза для алертов');
+    const forecasts = Array.isArray(data) ? data : [data];
+    if (forecasts.length !== points.length) {
+        throw new UpstreamError('Сервис вернул неполный прогноз для алертов');
+    }
+    return forecasts;
+}
+
 async function searchPlaces(query) {
     const url = new URL(GEOCODING_BASE_URL);
     url.searchParams.set('name', query);
@@ -189,5 +209,6 @@ module.exports = {
     LAYER_CURRENT_FIELDS,
     fetchWeatherForPoints,
     fetchLayerValuesForPoints,
+    fetchAlertForecasts,
     searchPlaces
 };

@@ -25,6 +25,11 @@ module.exports = (sequelize, DataTypes) => {
         lockUntil: {
             type: DataTypes.DATE,
             allowNull: true
+        },
+        alertSoundEnabled: {
+            type: DataTypes.BOOLEAN,
+            allowNull: false,
+            defaultValue: false
         }
     }, {
         tableName: 'users',

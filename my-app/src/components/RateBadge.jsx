@@ -104,7 +104,7 @@ function QuotaDetails({ pollMs }) {
       </table>
       <p>Проверено {formatTime(snapshot.checkedAt)} по местному времени.</p>
       {Number.isFinite(snapshot.worldWarmupCost) && (
-        <p>Полный прогрев мира — около {formatUnits(snapshot.worldWarmupCost)} ед. несколькими запросами.</p>
+        <p>Полный прогрев мира - около {formatUnits(snapshot.worldWarmupCost)} ед. несколькими запросами.</p>
       )}
       <ProviderObservation provider={snapshot.provider} checkedAt={snapshot.checkedAt} />
     </div>

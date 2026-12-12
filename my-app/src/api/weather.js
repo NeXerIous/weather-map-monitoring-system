@@ -1,11 +1,14 @@
 import { request } from './client.js'
 
-export const getCitiesGeoJSON = (signal) => request('/cities/geojson', { signal })
+export const getCitiesGeoJSON = (token, signal) => request('/cities/geojson', { token, signal })
 
-export const saveCity = (place) =>
-  request('/cities', { method: 'POST', body: JSON.stringify(place) })
+export const saveCity = (token, place) =>
+  request('/cities', { token, method: 'POST', body: JSON.stringify(place) })
 
-export const deleteCity = (id) => request(`/cities/${id}`, { method: 'DELETE' })
+export const deleteCity = (token, id) => request(`/cities/${id}`, { token, method: 'DELETE' })
+
+export const updateCityAlerts = (token, id, enabled) =>
+  request(`/cities/${id}/alerts`, { token, method: 'PATCH', body: JSON.stringify({ enabled }) })
 
 export const fetchPointForecast = (latitude, longitude, signal) =>
   request(`/forecast/point?lat=${latitude}&lon=${longitude}`, { signal })

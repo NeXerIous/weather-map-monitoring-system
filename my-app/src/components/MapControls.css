@@ -112,7 +112,7 @@
   inset-inline: 0;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 720px) {
   .topbar .search-field {
     min-height: 40px;
   }
@@ -120,7 +120,16 @@
   .topbar .search-input {
     font-size: 16px;
   }
+}
 
+@media (max-width: 400px) {
+  .topbar .search-icon {
+    display: none;
+  }
+
+  .topbar .search-field {
+    padding-inline: 5px 3px;
+  }
 }
 
 .search-options {

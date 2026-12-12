@@ -45,6 +45,16 @@ function errorHandler(error, req, res, next) {
         });
     }
 
+    const databaseCode = error.original?.code;
+    if (error.name === 'SequelizeDatabaseError' && ['42P01', '42703'].includes(databaseCode)) {
+        console.error(`Схема PostgreSQL не соответствует запросу ${req.method} ${req.baseUrl}${req.path} (${databaseCode}). Проверьте npm run db:migrate.`);
+        return res.status(503).json({
+            error: {
+                message: 'Схема базы не соответствует версии сервера. Выполните npm run db:migrate.'
+            }
+        });
+    }
+
     res.status(500).json({
         error: {
             message: 'Внутренняя ошибка сервера'

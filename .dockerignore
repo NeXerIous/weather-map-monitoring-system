@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+**/node_modules
+my-app/.env
+my-app/.env.*
+my-app/dist
+my-app/dist-ssr
+my-app/public
+.venv-icon-eu
+data
+tmp
+outputs
+reports
+coverage

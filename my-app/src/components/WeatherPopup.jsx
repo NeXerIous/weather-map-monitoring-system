@@ -144,11 +144,14 @@ export default function WeatherPopup({
   mapReadingError,
   saving,
   saveError,
+  alertsPending,
   onClose,
   onNavigate,
   onRetry,
   onRemove,
   onSave,
+  onSignIn,
+  onToggleAlerts,
 }) {
   const { name, admin1, country } = feature.properties
   const [longitude, latitude] = feature.geometry.coordinates
@@ -179,15 +182,29 @@ export default function WeatherPopup({
 
       {showForecast && (
         <>
+          {onSignIn && (
+            <button className="weather-popup-save" type="button" onClick={onSignIn}>Войти, чтобы сохранить город</button>
+          )}
           {onSave && (
             <button className="weather-popup-save" type="button" onClick={onSave} disabled={saving}>
               {saving ? 'Сохраняем…' : 'Сохранить город'}
             </button>
           )}
           {onRemove && (
-            <button className="weather-popup-remove" type="button" onClick={onRemove} disabled={saving}>
+            <button className="weather-popup-remove" type="button" onClick={onRemove} disabled={saving || alertsPending}>
               {saving ? 'Удаляем…' : 'Удалить из сохранённых'}
             </button>
+          )}
+          {onToggleAlerts && (
+            <label className="weather-alert-subscription">
+              <input
+                type="checkbox"
+                checked={Boolean(feature.properties.alertsEnabled)}
+                disabled={saving || alertsPending}
+                onChange={(event) => onToggleAlerts(event.target.checked)}
+              />
+              Алерты для этого города
+            </label>
           )}
           {saveError && <p className="weather-popup-note is-error" role="alert">{saveError}</p>}
 
