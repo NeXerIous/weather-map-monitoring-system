@@ -23,8 +23,10 @@ export default function MapToolbar({
   return (
     <header className="topbar">
       <h1 className="brand">
-        <img src={`${import.meta.env.BASE_URL}weather-mark.png`} width="34" height="34" alt="" />
-        <span>Погодная карта</span>
+        <a href={import.meta.env.BASE_URL} aria-label="Погодная карта, на главную">
+          <img src={`${import.meta.env.BASE_URL}weather-mark.png`} width="34" height="34" alt="" />
+          <span>Погодная карта</span>
+        </a>
       </h1>
       <div className="map-search">
         <SearchBox disabled={!mapReady} open={searchOpen} onOpenChange={onSearchOpenChange} onSelect={onSelectPlace} />

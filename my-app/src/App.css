@@ -66,6 +66,14 @@
   flex: none;
 }
 
+.brand a {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  color: inherit;
+  text-decoration: none;
+}
+
 .map-search {
   min-width: 0;
 }
