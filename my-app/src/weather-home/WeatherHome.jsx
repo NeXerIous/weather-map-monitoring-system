@@ -1,60 +1,50 @@
 import { useState } from "react";
 import {
   ArrowDown,
-  ArrowUpRight,
   ArrowRight,
-  Map,
-  Layers,
-  MapPin,
-  Bell,
   Plus,
   Menu,
   X,
 } from "lucide-react";
 import "@fontsource-variable/manrope";
 import WeatherScene from "./WeatherScene.jsx";
+import WeatherFeatures from "./WeatherFeatures.jsx";
 import logo from "./assets/logo.png";
 import "./WeatherHome.css";
 
 const links = [
-  ["features", "Возможности"],
-  ["layers", "Слои карты"],
-  ["help", "Вопросы и ответы"],
-];
-const features = [
-  [
-    Layers,
-    "Интерактивная карта",
-    "Рассмотрите температуру и осадки по регионам или приблизьте нужный район.",
-  ],
-  [
-    MapPin,
-    "Прогноз по городам",
-    "Найдите город по названию и посмотрите, как изменится погода в течение дня.",
-  ],
-  [
-    Bell,
-    "Предупреждения",
-    "Получайте предупреждения о сильном дожде и порывах ветра в сохранённых городах.",
-  ],
+  ["#features", "Возможности"],
+  ["#help", "Вопросы и ответы"],
 ];
 const questions = [
-  [
-    "Как найти свой город?",
-    "Откройте карту, введите название в поле «Найти город» и выберите подходящий вариант. Чтобы перейти к текущему местоположению, нажмите значок прицела и разрешите доступ к геопозиции.",
-  ],
-  [
-    "Как посмотреть погоду на другое время?",
-    "Передвиньте ползунок внизу карты или используйте стрелки рядом с датой. Цветной слой обновится для выбранного времени.",
-  ],
-  [
-    "Как читать цвета на карте?",
-    "Под переключателем слоёв есть шкала с единицами измерения. Сравните цвет участка карты с этой шкалой. У каждого слоя свои значения.",
-  ],
-  [
-    "Погода на главной странице настоящая?",
-    "Нет. Пейзаж с метеостанцией — иллюстрация. Солнце, дождь и снег можно переключать вручную. Для прогноза откройте карту.",
-  ],
+  {
+    question: "Откуда берётся прогноз?",
+    answer: "Погоду по городам и большую часть данных для карты берём из Open-Meteo. Для температуры на карте Европы также используем модель ICON-EU Немецкой метеослужбы.",
+    sources: [
+      ["Open-Meteo", "https://open-meteo.com/en/docs"],
+      ["Данные ICON-EU", "https://opendata.dwd.de/weather/nwp/icon-eu/grib/00/t/"],
+    ],
+  },
+  {
+    question: "Откуда берётся сама карта?",
+    answer: "Дороги, реки и названия городов берутся из открытых данных OpenStreetMap. Подложку для сайта предоставляет OpenFreeMap. Поверх неё мы рисуем погоду.",
+    sources: [
+      ["OpenStreetMap", "https://www.openstreetmap.org/copyright"],
+      ["OpenFreeMap", "https://openfreemap.org/"],
+    ],
+  },
+  {
+    question: "Почему на карте и в карточке города разные температуры?",
+    answer: "Карта показывает прогноз на час, который выбран внизу. В карточке отдельно показана текущая погода от Open-Meteo. Для карты Европы и прогноза в городе также могут использоваться разные модели.",
+  },
+  {
+    question: "Когда появляются погодные уведомления?",
+    answer: "Войдите, сохраните город и включите для него алерты. Если прогноз обещает сильный дождь или порывы ветра, предупреждение появится на сайте в панели алертов.",
+  },
+  {
+    question: "Нужно ли регистрироваться?",
+    answer: "Карту и прогнозы можно смотреть сразу. Аккаунт пригодится, чтобы сохранять города и получать для них алерты. Для регистрации нужно подтвердить почту кодом из письма.",
+  },
 ];
 function Brand() {
   return (
@@ -73,16 +63,14 @@ function Header({ mapHref }) {
       }}
     >
       <Brand />
-      <nav id="wh-navigation" data-open={open}>
-        {links.map(([id, name]) => (
-          <a key={id} href={"#" + id} onClick={() => setOpen(false)}>
+      <nav id="wh-navigation" aria-label="Навигация по сайту" data-open={open}>
+        {links.map(([href, name]) => (
+          <a key={href} href={href} onClick={() => setOpen(false)}>
             {name}
           </a>
         ))}
+        <a href={mapHref}>Карта</a>
       </nav>
-      <a className="wh-outline" href={mapHref}>
-        Открыть карту <ArrowUpRight size={19} />
-      </a>
       <button
         type="button"
         className="wh-menu"
@@ -113,70 +101,39 @@ export default function WeatherHome({ mapHref = "/map" }) {
               Следите за движением осадков, смотрите прогнозы по городам и
               получайте предупреждения о непогоде.
             </p>
-            <a className="wh-action" href={mapHref}>
-              <Map size={23} />
-              Открыть карту
-              <ArrowRight size={22} />
+            <a className="wh-map-link" href={mapHref}>
+              Перейти к карте <ArrowRight size={20} aria-hidden="true" />
             </a>
           </div>
           <a className="wh-down" href="#features">
             <ArrowDown size={20} />
-            Листайте вниз
+            Как это работает
           </a>
           <WeatherScene />
         </div>
+        <WeatherFeatures />
         <div className="wh-info">
-          <section id="features">
-            <h2>Возможности сервиса</h2>
-            <div className="wh-columns">
-              {features.map(([Icon, title, text]) => (
-                <article key={title}>
-                  <Icon size={32} />
-                  <h3>{title}</h3>
-                  <p>{text}</p>
-                </article>
+          <section className="wh-faq" id="help" aria-labelledby="wh-faq-title">
+            <h2 id="wh-faq-title">Вопросы и ответы</h2>
+            <div>
+              {questions.map(({ question, answer, sources }) => (
+                <details key={question}>
+                  <summary>
+                    {question}
+                    <Plus width={20} height={20} aria-hidden="true" />
+                  </summary>
+                  <p>{answer}</p>
+                  {sources && (
+                    <p className="wh-faq-sources">
+                      {sources.map(([name, href]) => <a key={href} href={href}>{name}</a>)}
+                    </p>
+                  )}
+                </details>
               ))}
             </div>
-          </section>
-          <section id="layers">
-            <h2>Слои карты</h2>
-            <p>
-              Переключайте слои на нижней панели карты, чтобы рассмотреть одно
-              погодное явление за раз.
-            </p>
-            <div className="wh-layers">
-              {[
-                "Температура",
-                "Ветер",
-                "Влажность",
-                "Давление",
-                "Облачность",
-                "Осадки",
-              ].map((item) => (
-                <span key={item}>{item}</span>
-              ))}
-            </div>
-            <a href={mapHref}>
-              Открыть карту <ArrowUpRight />
-            </a>
-          </section>
-          <section id="help">
-            <h2>Вопросы и ответы</h2>
-            {questions.map(([q, a]) => (
-              <details key={q}>
-                <summary>
-                  {q}
-                  <Plus />
-                </summary>
-                <p>{a}</p>
-              </details>
-            ))}
           </section>
           <footer>
             <Brand />
-            <a href={mapHref}>
-              Открыть карту <ArrowUpRight />
-            </a>
           </footer>
         </div>
       </main>

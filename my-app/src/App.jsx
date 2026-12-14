@@ -25,7 +25,7 @@ import { useForecastMetadata } from './hooks/useForecastMetadata.js'
 import { defaultFrameIndex, forecastTimestamp } from './lib/forecastTime.js'
 import { DEFAULT_WEATHER_LAYER } from './lib/weatherLayers.js'
 import { resolveCountry } from './map/countries.js'
-import { navigateToLocation } from './map/locationCamera.js'
+import { navigateToLocation, revealLocationAbovePanel } from './map/locationCamera.js'
 import { findSettlementAt, prepareSettlementLayers } from './map/mapSettlements.js'
 import { DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM, readMapView, saveMapView } from './map/mapViewStorage.js'
 import TimeSlider from './components/TimeSlider.jsx'
@@ -302,11 +302,27 @@ function App() {
     let readingRequest
     let weatherRequest
 
+    function revealMarker() {
+      if (!closed && locationScope === 'place') {
+        revealLocationAbovePanel(map, panel, activeFeature.geometry.coordinates)
+      }
+    }
+
+    const panelObserver = new ResizeObserver(() => {
+      if (closed) return
+      map.off('moveend', revealMarker)
+      if (map.isMoving()) map.once('moveend', revealMarker)
+      else revealMarker()
+    })
+    panelObserver.observe(panel)
+
     function close(returnToPanel = false) {
       if (closed) return
       closed = true
       readingRequest?.abort()
       weatherRequest?.abort()
+      panelObserver.disconnect()
+      map.off('moveend', revealMarker)
       root.unmount()
       container.remove()
       marker.remove()
@@ -1072,7 +1088,7 @@ function App() {
             <AlertsPanel inbox={inbox} onClose={closeAlerts} canShowCity={canShowAlertCity} onShowCity={showAlertCity} />
           </aside>
         )}
-        <aside className="map-side-panel" ref={forecastPanelRef} aria-label="Прогноз выбранного места" hidden={!forecastVisible} />
+        <aside className="map-side-panel forecast-panel" ref={forecastPanelRef} aria-label="Прогноз выбранного места" hidden={!forecastVisible} />
         {!alertsVisible && !searchOpen && !choosingLocation && (
           <AlertToast
             alert={inbox.notice}

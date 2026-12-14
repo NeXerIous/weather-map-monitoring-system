@@ -17,7 +17,7 @@ export default function TimeSlider({ times, index, source, archived, onChange, c
   const middle = Math.floor(last / 2)
 
   return (
-    <div className="time-slider" aria-label="Время прогноза">
+    <div className="time-slider" role="group" aria-label="Время прогноза">
       <span className="time-slider-label">
         <strong>{label}</strong>
         <small>{archived && <span className="time-slider-archive">Архив · </span>}{source}</small>

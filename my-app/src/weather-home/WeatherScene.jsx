@@ -7,8 +7,11 @@ const modes = [
   ["rain", "Дождь", CloudRain],
   ["snow", "Снег", Snowflake],
 ];
+const WEATHER_INTERVAL_MS = 4_000;
+
 export default function WeatherScene() {
-  const [weather, setWeather] = useState("sun");
+  const [modeIndex, setModeIndex] = useState(0);
+  const [weather] = modes[modeIndex];
   const [paused, setPaused] = useState(
     () =>
       typeof window === "undefined" ||
@@ -21,6 +24,28 @@ export default function WeatherScene() {
     query.addEventListener("change", change);
     return () => query.removeEventListener("change", change);
   }, []);
+
+  useEffect(() => {
+    if (paused) return;
+
+    let timer;
+    const observer = new IntersectionObserver(([entry]) => {
+      clearTimeout(timer);
+      if (entry.isIntersecting) {
+        timer = setTimeout(
+          () => setModeIndex((modeIndex + 1) % modes.length),
+          WEATHER_INTERVAL_MS,
+        );
+      }
+    });
+    observer.observe(canvas.current);
+
+    return () => {
+      observer.disconnect();
+      clearTimeout(timer);
+    };
+  }, [modeIndex, paused]);
+
   useEffect(() => {
     let disposed = false,
       stop;
@@ -46,14 +71,14 @@ export default function WeatherScene() {
         role="group"
         aria-label="Погода на иллюстрации"
       >
-        {modes.map(([id, label, Icon]) => (
+        {modes.map(([id, label, Icon], index) => (
           <button
             type="button"
             key={id}
             title={label}
             aria-label={label}
             aria-pressed={weather === id}
-            onClick={() => setWeather(id)}
+            onClick={() => setModeIndex(index)}
           >
             <Icon />
           </button>

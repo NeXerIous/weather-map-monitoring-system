@@ -276,11 +276,6 @@
   white-space: nowrap;
 }
 
-.layer-switcher {
-  container-type: inline-size;
-  min-width: 0;
-}
-
 .layer-buttons {
   display: grid;
   grid-template-columns: repeat(6, minmax(max-content, 1fr));
@@ -471,21 +466,6 @@
   }
 }
 
-@media (max-width: 540px) {
-  .time-slider {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-
-  .time-slider-label {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 3px 6px;
-  }
-}
-
 @media (max-height: 430px), (max-width: 620px) and (max-height: 500px) {
   .layer-button {
     min-height: 30px;
@@ -506,5 +486,73 @@
   .time-slider-label {
     display: grid;
     gap: 1px;
+  }
+}
+
+@media (max-width: 720px), (max-width: 960px) and (max-height: 500px) and (pointer: coarse) {
+  .time-slider,
+  .time-slider-current {
+    width: min(460px, 100%);
+    margin: 0;
+    border: 1px solid var(--map-border, #d5dedf);
+    border-radius: 14px;
+    background: var(--map-paper, #f7f8f5);
+    box-shadow: var(--map-shadow);
+    pointer-events: auto;
+  }
+
+  .time-slider {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    padding: 7px 8px;
+  }
+
+  .time-slider-current {
+    padding: 10px;
+    text-align: center;
+  }
+
+  .time-slider-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1px 8px;
+    padding-inline: 3px;
+  }
+
+  .time-slider-label:only-child {
+    grid-column: 1 / -1;
+    min-height: 30px;
+    align-content: center;
+  }
+
+  .time-slider-controls button {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+  }
+
+  .time-slider-range {
+    height: 29px;
+    touch-action: pan-y;
+  }
+
+  .time-slider-ticks {
+    padding-top: 0;
+    line-height: 14px;
+  }
+}
+
+@media (min-width: 541px) and (max-width: 720px) and (max-height: 500px),
+  (min-width: 721px) and (max-width: 960px) and (max-height: 500px) and (pointer: coarse) {
+  .time-slider {
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 8px;
+    padding-block: 4px;
+  }
+
+  .time-slider-label {
+    display: grid;
   }
 }

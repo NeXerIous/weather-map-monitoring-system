@@ -490,6 +490,99 @@
   }
 }
 
+@media (max-width: 720px), (max-width: 960px) and (max-height: 500px) and (pointer: coarse) {
+  .map-app {
+    --edge: 10px;
+    --toolbar-height: 52px;
+    --toolbar-top: max(10px, env(safe-area-inset-top));
+    --map-controls-top: calc(var(--toolbar-bottom) + 8px);
+    --panel-top: calc(var(--map-controls-top) + 52px);
+    --diagnostics-top: var(--map-controls-top);
+    --dock-bottom: max(26px, calc(env(safe-area-inset-bottom) + 22px));
+    min-height: 0;
+  }
+
+  .map-overlays {
+    row-gap: 8px;
+  }
+
+  .map-home-button {
+    right: calc(var(--edge) + 144px);
+    width: 44px;
+    min-height: 44px;
+  }
+
+  .map-canvas .maplibregl-ctrl-group button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .forecast-dock {
+    display: contents;
+  }
+
+  .forecast-dock > .layer-switcher {
+    grid-area: 1 / 1;
+    align-self: center;
+    justify-self: start;
+    max-height: 100%;
+    pointer-events: none;
+  }
+
+  .forecast-dock > :is(.time-slider, .time-slider-current) {
+    grid-area: 2 / 1;
+    justify-self: center;
+    pointer-events: auto;
+  }
+
+  .map-overlays:has(.map-side-panel:not([hidden])) > :is(.forecast-dock, .alert-toast),
+  .is-searching .forecast-dock,
+  .map-app:has(.map-pick-notice) .forecast-dock {
+    display: none;
+  }
+
+  .map-overlays > .alert-toast {
+    justify-self: end;
+    width: min(320px, calc(100% - 112px));
+  }
+
+  .map-side-panel.forecast-panel {
+    align-self: end;
+    justify-self: stretch;
+    width: 100%;
+    max-height: none;
+    overflow: clip;
+    border-radius: 20px;
+    touch-action: pinch-zoom;
+    transform: translateY(var(--forecast-swipe, 0px));
+    transition: transform var(--overlay-duration) ease-out;
+  }
+
+  .forecast-panel[data-dragging] {
+    transition: none;
+  }
+
+  .map-overlays:has(.forecast-panel:not([hidden])) {
+    top: calc(var(--toolbar-bottom) + 8px);
+    row-gap: 0;
+  }
+
+  .forecast-panel:not([hidden]) {
+    animation-name: forecast-sheet-in;
+  }
+
+  .map-attribution {
+    bottom: max(4px, env(safe-area-inset-bottom));
+  }
+}
+
+@keyframes forecast-sheet-in {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .map-app {
     --overlay-duration: 0ms;

@@ -1,0 +1,36 @@
+:root:has(.portrait-notice) {
+  overflow: hidden;
+}
+
+.portrait-notice {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  text-align: center;
+  color: #172d3a;
+  background: #f7f8f5;
+}
+
+.portrait-notice-content {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.portrait-notice svg {
+  color: #156e69;
+}
+
+.portrait-notice h1,
+.portrait-notice p {
+  margin: 0;
+}
+
+.portrait-notice h1 {
+  font-size: 1.5rem;
+}

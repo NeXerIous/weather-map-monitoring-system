@@ -2,7 +2,6 @@
 export function animate(canvas, weather, paused) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const scene = canvas.parentElement;
   const rain = weather === "rain",
     sunny = weather === "sun";
   const particles = Array.from({ length: rain ? 850 : 420 }, () => ({
@@ -99,11 +98,6 @@ export function animate(canvas, weather, paused) {
     last = now;
     x += (mx - x) * 0.08;
     y += (my - y) * 0.08;
-    scene.style.setProperty("--pan", `${x * 8}px`);
-    scene.style.setProperty(
-      "--rise",
-      `${y * 5 - Math.min(1, Math.max(0, -scene.getBoundingClientRect().top / h)) * h * 0.11}px`,
-    );
     draw();
   }
   function pointer(e) {
@@ -126,7 +120,5 @@ export function animate(canvas, weather, paused) {
     cancelAnimationFrame(frame);
     window.removeEventListener("pointermove", pointer);
     ctx.clearRect(0, 0, w, h);
-    scene.style.removeProperty("--pan");
-    scene.style.removeProperty("--rise");
   };
 }

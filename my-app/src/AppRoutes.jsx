@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react'
+import PortraitOnly from './components/PortraitOnly.jsx'
 
 const WeatherHome = lazy(() => import('./weather-home/WeatherHome.jsx'))
 const WeatherMap = lazy(() => import('./App.jsx'))
@@ -8,8 +9,10 @@ export default function AppRoutes() {
   const isHome = window.location.pathname === homeHref
 
   return (
-    <Suspense>
-      {isHome ? <WeatherHome mapHref={`${homeHref}map`} /> : <WeatherMap />}
-    </Suspense>
+    <PortraitOnly>
+      <Suspense>
+        {isHome ? <WeatherHome mapHref={`${homeHref}map`} /> : <WeatherMap />}
+      </Suspense>
+    </PortraitOnly>
   )
 }

@@ -1,3 +1,6 @@
+import { useSyncExternalStore } from 'react'
+import { Bell, Bookmark } from 'lucide-react'
+import { useForecastSwipe } from '../hooks/useForecastSwipe.js'
 import { describeWeatherCode, windDirectionLabel } from '../lib/wmo.js'
 import { formatForecastTime } from '../lib/forecastTime.js'
 import './WeatherPopup.css'
@@ -5,6 +8,17 @@ import './WeatherPopup.css'
 const weatherAssets = `${import.meta.env.BASE_URL}weather`
 const measurement = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 const timeOfDay = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
+const compactForecastQuery = '(max-width: 720px), (max-width: 960px) and (max-height: 500px) and (pointer: coarse)'
+
+function subscribeToLayout(onChange) {
+  const media = window.matchMedia?.(compactForecastQuery)
+  media?.addEventListener('change', onChange)
+  return () => media?.removeEventListener('change', onChange)
+}
+
+function isCompactForecast() {
+  return window.matchMedia?.(compactForecastQuery).matches ?? false
+}
 
 function formatMeasurement(value, unit) {
   return Number.isFinite(value) ? `${measurement.format(value)}${unit}` : '—'
@@ -34,14 +48,15 @@ function WeatherIcon({ name, animated = false, size, alt = '' }) {
   ) : image
 }
 
-function HourlyForecast({ hours }) {
+function HourlyForecast({ hours, compact }) {
   if (!hours?.length) return null
+  const visibleHours = compact ? hours.slice(0, 6) : hours
 
   return (
     <section className="weather-popup-next" aria-label="Почасовой прогноз">
       <h4>По часам</h4>
       <ol className="weather-popup-hourly">
-        {hours.map((hour) => {
+        {visibleHours.map((hour) => {
           const condition = describeWeatherCode(hour.weatherCode, hour.isDay)
 
           return (
@@ -153,15 +168,24 @@ export default function WeatherPopup({
   onSignIn,
   onToggleAlerts,
 }) {
+  const compact = useSyncExternalStore(subscribeToLayout, isCompactForecast)
+  const swipe = useForecastSwipe(onClose, compact)
   const { name, admin1, country } = feature.properties
   const [longitude, latitude] = feature.geometry.coordinates
   const region = [admin1, onNavigate && countryName ? null : country]
     .filter((label) => label && label !== name)
     .join(', ')
   const showForecast = locationScope === 'place'
+  const onBookmark = onRemove ?? onSave ?? onSignIn
+  const alertsEnabled = Boolean(feature.properties.alertsEnabled)
+  const actionsPending = saving || alertsPending
+  let bookmarkLabel = 'Войти, чтобы сохранить город'
+  if (onRemove) bookmarkLabel = saving ? 'Удаляем…' : 'Удалить из сохранённых'
+  else if (onSave) bookmarkLabel = saving ? 'Сохраняем…' : 'Сохранить город'
+  const alertTooltip = alertsEnabled ? 'Выключить алерты для города' : 'Включить алерты для города'
 
   return (
-    <article className="weather-popup">
+    <article className="weather-popup" {...(compact ? swipe : {})}>
       <header className="weather-popup-head">
         {onNavigate ? (
           <LocationBreadcrumbs
@@ -171,8 +195,6 @@ export default function WeatherPopup({
             onNavigate={onNavigate}
           />
         ) : <h3>{name}</h3>}
-        {showForecast && region && <p className="weather-popup-region">{region}</p>}
-        {showForecast && <span className="weather-popup-coords">{latitude.toFixed(3)}°, {longitude.toFixed(3)}°</span>}
         <button className="weather-popup-close" type="button" aria-label="Закрыть прогноз" onClick={onClose}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
             <path d="m6 6 12 12M18 6 6 18" strokeLinecap="round" />
@@ -182,62 +204,75 @@ export default function WeatherPopup({
 
       {showForecast && (
         <>
-          {onSignIn && (
-            <button className="weather-popup-save" type="button" onClick={onSignIn}>Войти, чтобы сохранить город</button>
-          )}
-          {onSave && (
-            <button className="weather-popup-save" type="button" onClick={onSave} disabled={saving}>
-              {saving ? 'Сохраняем…' : 'Сохранить город'}
-            </button>
-          )}
-          {onRemove && (
-            <button className="weather-popup-remove" type="button" onClick={onRemove} disabled={saving || alertsPending}>
-              {saving ? 'Удаляем…' : 'Удалить из сохранённых'}
-            </button>
-          )}
-          {onToggleAlerts && (
-            <label className="weather-alert-subscription">
-              <input
-                type="checkbox"
-                checked={Boolean(feature.properties.alertsEnabled)}
-                disabled={saving || alertsPending}
-                onChange={(event) => onToggleAlerts(event.target.checked)}
-              />
-              Алерты для этого города
-            </label>
-          )}
+          <div className="weather-popup-meta">
+            <div>
+              {region && <p className="weather-popup-region">{region}</p>}
+              <span className="weather-popup-coords">{latitude.toFixed(3)}°, {longitude.toFixed(3)}°</span>
+            </div>
+            {(onBookmark || onToggleAlerts) && (
+              <div className="weather-popup-actions" role="group" aria-label="Действия с городом">
+                {onBookmark && (
+                  <button
+                    className={onRemove ? 'weather-popup-action is-saved' : 'weather-popup-action'}
+                    type="button"
+                    aria-label={bookmarkLabel}
+                    data-tooltip={bookmarkLabel}
+                    disabled={actionsPending}
+                    onClick={onBookmark}
+                  >
+                    <Bookmark size={18} fill={onRemove ? 'currentColor' : 'none'} aria-hidden="true" />
+                  </button>
+                )}
+                {onToggleAlerts && (
+                  <button
+                    className="weather-popup-action"
+                    type="button"
+                    aria-label="Алерты для этого города"
+                    aria-pressed={alertsEnabled}
+                    data-tooltip={alertsPending ? 'Сохраняем настройки алертов…' : alertTooltip}
+                    disabled={actionsPending}
+                    onClick={() => onToggleAlerts(!alertsEnabled)}
+                  >
+                    <Bell size={18} fill={alertsEnabled ? 'currentColor' : 'none'} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
           {saveError && <p className="weather-popup-note is-error" role="alert">{saveError}</p>}
 
-          {mapReading && (
-            <section className="weather-popup-reading" aria-label="Температура на карте">
-              <div>
-                <h4>На карте</h4>
-                <strong>{formatMeasurement(mapReading.temperature, ' °C')}</strong>
+          <div className="weather-popup-data">
+            {mapReading && (
+              <section className="weather-popup-reading" aria-label="Температура на карте">
+                <div>
+                  <h4>На карте</h4>
+                  <strong>{formatMeasurement(mapReading.temperature, ' °C')}</strong>
+                </div>
+                <div className="weather-popup-reading-time">
+                  <span>{mapReading.model}</span>
+                  <time dateTime={mapReading.validTime}>{formatForecastTime(mapReading.validTime)}</time>
+                </div>
+              </section>
+            )}
+            {mapReadingPending && <p className="weather-popup-note" role="status">Загружаем данные слоя…</p>}
+            {mapReadingError && <p className="weather-popup-note is-error" role="status">{mapReadingError}</p>}
+            {loading && <p className="weather-popup-note" role="status">Загружаем прогноз…</p>}
+            {error && (
+              <div className="weather-popup-retry">
+                <p className="weather-popup-note is-error" role="status">{error}</p>
+                <button type="button" onClick={onRetry}>Повторить загрузку прогноза</button>
               </div>
-              <div className="weather-popup-reading-time">
-                <span>{mapReading.model}</span>
-                <time dateTime={mapReading.validTime}>{formatForecastTime(mapReading.validTime)}</time>
-              </div>
-            </section>
-          )}
-          {mapReadingPending && <p className="weather-popup-note" role="status">Загружаем данные слоя…</p>}
-          {mapReadingError && <p className="weather-popup-note is-error" role="status">{mapReadingError}</p>}
-          {loading && <p className="weather-popup-note" role="status">Загружаем прогноз…</p>}
-          {error && (
-            <div className="weather-popup-retry">
-              <p className="weather-popup-note is-error" role="status">{error}</p>
-              <button type="button" onClick={onRetry}>Повторить загрузку прогноза</button>
-            </div>
-          )}
+            )}
 
-          {weather && (
-            <>
-              <CurrentWeather weather={weather} />
-              <HourlyForecast hours={weather.hourly} />
-            </>
-          )}
+            {weather && (
+              <>
+                <CurrentWeather weather={weather} />
+                <HourlyForecast hours={weather.hourly} compact={compact} />
+              </>
+            )}
+          </div>
 
-          {weather && (
+          {weather && !compact && (
             <a
               className="weather-popup-credit"
               href="https://www.amcharts.com/free-animated-svg-weather-icons/"
